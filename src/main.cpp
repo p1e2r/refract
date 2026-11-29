@@ -13,6 +13,7 @@
 #include "game/game.h"
 #include "launcher/importer.h"
 #include "launcher/export_pack.h"
+#include "launcher/menu.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include <algorithm>
@@ -25,7 +26,7 @@ using namespace rf;
 
 namespace {
 
-enum class Screen { Launcher, Playing, Paused };
+enum class Screen { Launcher, Menu, Playing, Paused };
 
 struct App {
     SDL_Window* win = nullptr;
@@ -46,6 +47,8 @@ struct App {
     // autotest
     std::vector<std::string> script; size_t scriptPos = 0; int waitFrames = 0; int holdFwd = 0;
     bool headlessExit = false;
+    MainMenu menu;
+    bool menuReady = false, menuBgLoaded = false;
 };
 App A;
 
@@ -77,7 +80,22 @@ bool startMap(const std::string& name) {
     if (!A.game->loadMap(name, err)) { A.status = "Failed to load " + name + ": " + err; RF_LOG("%s", A.status.c_str()); return false; }
     A.screen = Screen::Playing;
     SDL_SetWindowRelativeMouseMode(A.win, A.script.empty());
+    if (A.menuReady) A.menu.onMapStarted(name);
+    A.menuBgLoaded = false;
     return true;
+}
+
+// Show the main menu over a live background map that matches the player's campaign phase.
+void enterMenu() {
+    if (!A.menuReady) { A.menu.init(A.vfs, A.prefDir); A.menuReady = true; }
+    else A.menu.refreshBackground(A.vfs);
+    A.menuBgLoaded = false;
+    std::string err;
+    if (!A.menu.background.map.empty() && A.game->loadMap(A.menu.background.map, err)) A.menuBgLoaded = true;
+    else A.game->unload();
+    A.menu.fade = 0.f;
+    A.screen = Screen::Menu;
+    SDL_SetWindowRelativeMouseMode(A.win, false);
 }
 
 void saveScreenshot(const std::string& path) {
@@ -154,7 +172,7 @@ void launcherUI() {
     }
     if (A.import.done && !A.import.running) {
         if (A.importThread.joinable()) A.importThread.join();
-        if (!A.import.failed) { A.gameRoot = loadSavedGameRoot(); mountGame(); }
+        if (!A.import.failed) { A.gameRoot = loadSavedGameRoot(); mountGame(); A.menuReady = false; enterMenu(); }
         A.import.done = false;
     }
     ImGui::SeparatorText("Settings");
@@ -195,7 +213,7 @@ void pauseUI() {
     ImGui::Begin("Paused", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
     if (ImGui::Button("Resume", {-1, 0})) { A.screen = Screen::Playing; SDL_SetWindowRelativeMouseMode(A.win, true); }
     if (ImGui::Button("Restart map", {-1, 0})) startMap(A.game->mapName);
-    if (ImGui::Button("Quit to launcher", {-1, 0})) { A.game->unload(); A.screen = Screen::Launcher; }
+    if (ImGui::Button("Quit to main menu", {-1, 0})) enterMenu();
     ImGui::SeparatorText("Settings");
     settingsUI();
     ImGui::End();
@@ -245,6 +263,7 @@ void runScript(Input& in) {
         if (cmd == "shot") { std::string f; ss >> f; saveScreenshot(f); return; }   // captures the frame rendered next
         if (cmd == "print") { Vec3 o = A.game->origin; RF_LOG("STATE pos %.1f %.1f %.1f yaw %.1f pitch %.1f teleports %d blue %d orange %d",
             o.x, o.y, o.z, A.game->yaw, A.game->pitch, A.game->teleports, A.game->portals[0].placed, A.game->portals[1].placed); continue; }
+        if (cmd == "menu") { enterMenu(); return; }
         if (cmd == "quit") { A.running = false; return; }
     }
 }
@@ -361,6 +380,7 @@ int main(int argc, char** argv) {
         A.settings.vsync = false; A.dev->setVsync(false);
     }
     if (!argMap.empty()) startMap(argMap);
+    else if (A.script.empty() && !A.gameRoot.empty()) enterMenu();
 
     uint64_t last = SDL_GetPerformanceCounter();
     float acc = 0;
@@ -403,17 +423,31 @@ int main(int argc, char** argv) {
                 acc -= dt;
             }
             if (!first) { mdx = mdy = 0; clickBlue = clickOrange = false; }
+        } else if (A.screen == Screen::Menu && A.menuBgLoaded) {
+            // slow drift of the background camera
+            Input in; in.mouseDX = -(1.5f * frame) / (0.022f * std::max(0.1f, A.settings.sensitivity));
+            A.game->tick(in, frame);
+            if (!A.script.empty()) runScript(in);
         } else if (!A.script.empty()) { Input in; runScript(in); }
 
         int w, h; SDL_GetWindowSizeInPixels(A.win, &w, &h);
         if (w <= 0 || h <= 0 || !A.dev->beginFrame(w, h)) { SDL_Delay(10); continue; }
-        if (A.screen == Screen::Launcher) { static const float bg[4] = {0.05f, 0.06f, 0.07f, 1}; A.dev->beginPass(nullptr, bg, false); }
+        if (A.screen == Screen::Launcher || (A.screen == Screen::Menu && !A.menuBgLoaded)) { static const float bg[4] = {0.05f, 0.06f, 0.07f, 1}; A.dev->beginPass(nullptr, bg, false); }
         else A.game->render(w, h);   // ends inside the window pass
 
         A.dev->imguiNewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
         if (A.screen == Screen::Launcher) launcherUI();
+        else if (A.screen == Screen::Menu) {
+            A.menu.draw(frame, settingsUI);
+            switch (A.menu.action) {
+                case MainMenu::Action::PlayMap: startMap(A.menu.mapToPlay); break;
+                case MainMenu::Action::OpenGameFiles: A.game->unload(); A.menuBgLoaded = false; A.screen = Screen::Launcher; break;
+                case MainMenu::Action::Quit: A.running = false; break;
+                default: break;
+            }
+        }
         else { hudUI(); if (A.screen == Screen::Paused) pauseUI(); }
         ImGui::Render();
         A.dev->imguiRender(ImGui::GetDrawData());
