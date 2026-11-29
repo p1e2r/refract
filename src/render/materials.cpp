@@ -3,7 +3,6 @@
 #include <string>
 #include <vector>
 #include "render/materials.h"
-#include "render/gl.h"
 #include "formats/vtf.h"
 #include "core/log.h"
 #include <algorithm>
@@ -19,65 +18,59 @@ static std::string stripExt(std::string s) {
     return s;
 }
 
-static unsigned makeSolid(uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool checker = false) {
-    unsigned id; glGenTextures(1, &id);
-    glBindTexture(GL_TEXTURE_2D, id);
+static rhi::Texture* makeSolid(uint8_t r, uint8_t g, uint8_t b, uint8_t a, bool checker = false) {
     uint8_t px[8 * 8 * 4];
     for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
         bool alt = checker && (((x / 4) ^ (y / 4)) & 1);
         uint8_t* p = px + (y * 8 + x) * 4;
         p[0] = alt ? 0 : r; p[1] = alt ? 0 : g; p[2] = alt ? 0 : b; p[3] = a;
     }
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    return id;
+    rhi::TextureDesc d; d.width = d.height = 8; d.sampler.linear = false; d.sampler.mipmaps = false;
+    const void* p = px; size_t sz = sizeof px;
+    return rhi::dev().createTexture(d, &p, &sz);
 }
 
-MaterialSystem::~MaterialSystem() { clear(); }
+MaterialSystem::~MaterialSystem() {
+    clear();
+    rhi::dev().destroyTexture(white_); rhi::dev().destroyTexture(missing_);
+}
 
 void MaterialSystem::init() {
-    white_ = makeSolid(255, 255, 255, 255);
-    missing_ = makeSolid(255, 0, 255, 255, true);
+    if (!white_) white_ = makeSolid(255, 255, 255, 255);
+    if (!missing_) missing_ = makeSolid(255, 0, 255, 255, true);
 }
 
 void MaterialSystem::clear() {
     for (auto& [k, m] : mats_) delete m;
     mats_.clear();
-    for (auto& [k, t] : texs_) if (t.id && t.id != missing_ && t.id != white_) glDeleteTextures(1, &t.id);
+    for (auto& [k, t] : texs_) if (t.id && t.id != missing_ && t.id != white_) rhi::dev().destroyTexture(t.id);
     texs_.clear();
 }
 
-unsigned MaterialSystem::loadTexture(const std::string& nameIn, GpuTexture* info) {
+rhi::Texture* MaterialSystem::loadTexture(const std::string& nameIn, GpuTexture* info) {
     std::string name = stripExt(nameIn);
     auto it = texs_.find(name);
     if (it != texs_.end()) { if (info) *info = it->second; return it->second.id; }
     GpuTexture t; t.id = missing_; t.w = t.h = 512;
     auto data = vfs_.read("materials/" + name + ".vtf");
     if (data) {
-        bool s3tc = glHasS3TC();
+        bool s3tc = rhi::dev().supportsBC();
         auto img = loadVtf(data->data(), data->size(), maxTexDim, !s3tc);
         if (img && !img->mips.empty()) {
-            unsigned id; glGenTextures(1, &id);
-            glBindTexture(GL_TEXTURE_2D, id);
-            GLenum cf = 0;
-            if (img->format == TexFormat::DXT1) cf = img->hasAlpha ? GL_COMPRESSED_RGBA_S3TC_DXT1_EXT : GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
-            else if (img->format == TexFormat::DXT3) cf = GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
-            else if (img->format == TexFormat::DXT5) cf = GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+            rhi::TextureDesc d;
+            d.width = img->mips[0].width; d.height = img->mips[0].height;
+            if (img->format == TexFormat::DXT1) d.format = img->hasAlpha ? rhi::Format::BC1A : rhi::Format::BC1;
+            else if (img->format == TexFormat::DXT3) d.format = rhi::Format::BC2;
+            else if (img->format == TexFormat::DXT5) d.format = rhi::Format::BC3;
+            else d.format = rhi::Format::RGBA8;
             int levels = (int)img->mips.size();
-            for (int l = 0; l < levels; l++) {
-                auto& m = img->mips[l];
-                if (cf) glCompressedTexImage2D(GL_TEXTURE_2D, l, cf, m.width, m.height, 0, (GLsizei)m.data.size(), m.data.data());
-                else glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, m.width, m.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, m.data.data());
-            }
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels - 1);
-            if (levels == 1 && !cf) { glGenerateMipmap(GL_TEXTURE_2D); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000); }
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            bool clampS = img->flags & 0x4, clampT = img->flags & 0x8;
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, clampS ? GL_CLAMP_TO_EDGE : GL_REPEAT);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, clampT ? GL_CLAMP_TO_EDGE : GL_REPEAT);
-            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8.f);
+            d.mips = levels;
+            d.genMips = levels == 1 && d.format == rhi::Format::RGBA8;
+            d.sampler.linear = true; d.sampler.mipmaps = true; d.sampler.aniso = true;
+            d.sampler.clampU = img->flags & 0x4; d.sampler.clampV = img->flags & 0x8;
+            std::vector<const void*> ptrs; std::vector<size_t> sizes;
+            for (auto& m : img->mips) { ptrs.push_back(m.data.data()); sizes.push_back(m.data.size()); }
+            rhi::Texture* id = rhi::dev().createTexture(d, ptrs.data(), sizes.data());
             t.id = id; t.alpha = img->hasAlpha;
             // report the ORIGINAL texture size (uv scale is based on full res)
             t.w = img->width; t.h = img->height;
@@ -145,6 +138,12 @@ Material* MaterialSystem::get(const std::string& nameIn) {
     m->unlit = m->shader == "unlitgeneric" || m->shader == "unlittwotexture" || m->shader == "sprite";
     m->water = m->shader == "water" || m->shader.find("water") != std::string::npos;
     m->blend = m->shader == "worldvertextransition";
+    // Portal 2-era shaders that are effectively translucent / glowing surfaces
+    if (m->shader == "solidenergy") { m->unlit = true; m->translucent = true; m->additive = flag("$additive") || !s.find("$additive"); }
+    if (m->shader == "refract") { m->translucent = true; m->unlit = true; if (s.get("$basetexture").empty()) m->alpha = 0.25f; }
+    if (m->shader == "spritecard" || m->shader == "sprite") { m->unlit = true; m->translucent = true; m->additive = flag("$additive"); }
+    if (m->shader == "cable" || m->shader == "splinerope") { m->unlit = false; }
+    if (m->shader == "decalmodulate") { m->decal = true; m->translucent = true; }
     std::string c = s.get("$color");
     if (!c.empty()) {
         float r, g, b;
@@ -159,7 +158,7 @@ Material* MaterialSystem::get(const std::string& nameIn) {
         GpuTexture ti; m->base = loadTexture(bt, &ti); m->texW = ti.w; m->texH = ti.h;
     } else m->base = white_;
     std::string bm = s.get("$bumpmap"); if (bm.empty()) bm = s.get("$normalmap");
-    if (!bm.empty()) { unsigned id = loadTexture(bm); if (id != missing_) m->bump = id; }
+    if (!bm.empty()) { rhi::Texture* id = loadTexture(bm); if (id != missing_) m->bump = id; }
     std::string em = s.get("$envmap");
     if (!em.empty()) {
         m->hasEnvmap = true;
