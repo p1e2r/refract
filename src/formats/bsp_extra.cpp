@@ -1,5 +1,6 @@
 #include "formats/bsp_extra.h"
 #include "core/log.h"
+#include "core/lzma.h"
 #include <cstring>
 #include <cctype>
 
@@ -118,15 +119,33 @@ bool loadBspExtra(const Bytes& d, BspExtra& out, std::string& err) {
                 uint16_t flags = rd<uint16_t>(e + 4), ver = rd<uint16_t>(e + 6);
                 int fofs = rd<int>(e + 8), flen = rd<int>(e + 12);
                 if (id != 0x73707270) continue;  // 'sprp'
-                if (flags & 1) { RF_LOG("bsp_extra: sprp game lump is LZMA compressed, skipping"); continue; }
-                if (fofs < 0 || flen < 0 || (size_t)fofs + (size_t)flen > d.size()) {
-                    RF_LOG("bsp_extra: sprp game lump out of range"); continue;
-                }
-                if (flen >= 4 && std::memcmp(d.data() + fofs, "LZMA", 4) == 0) {
-                    RF_LOG("bsp_extra: sprp data is LZMA compressed, skipping"); continue;
+                const uint8_t* sdata = nullptr; size_t slen = 0;
+                Bytes dec;
+                bool compressed = (flags & 1) != 0;
+                if (!compressed && fofs >= 0 && flen >= 4 && (size_t)fofs + 4 <= d.size() &&
+                    std::memcmp(d.data() + fofs, "LZMA", 4) == 0) compressed = true;
+                if (compressed) {
+                    // compressed entry size = next entry's fileofs - this fileofs (last: lump end)
+                    int64_t endOfs = (int64_t)gl.ofs + gl.len;
+                    for (int k = 0; k < n; k++) {
+                        int64_t o = rd<int>(g + 4 + (size_t)k * 16 + 8);
+                        if (o > fofs && o < endOfs) endOfs = o;
+                    }
+                    if (fofs < 0 || endOfs <= fofs || (size_t)endOfs > d.size()) {
+                        RF_LOG("bsp_extra: sprp compressed game lump out of range"); continue;
+                    }
+                    if (!decompressValveLzma(d.data() + fofs, (size_t)(endOfs - fofs), dec)) {
+                        RF_LOG("bsp_extra: sprp game lump failed to decompress"); continue;
+                    }
+                    sdata = dec.data(); slen = dec.size();
+                } else {
+                    if (fofs < 0 || flen < 0 || (size_t)fofs + (size_t)flen > d.size()) {
+                        RF_LOG("bsp_extra: sprp game lump out of range"); continue;
+                    }
+                    sdata = d.data() + fofs; slen = (size_t)flen;
                 }
                 StaticProps sp;
-                if (parseSprp(d.data() + fofs, (size_t)flen, ver, sp)) out.staticProps = std::move(sp);
+                if (parseSprp(sdata, slen, ver, sp)) out.staticProps = std::move(sp);
                 else RF_LOG("bsp_extra: failed to parse sprp v%d", (int)ver);
             }
         }

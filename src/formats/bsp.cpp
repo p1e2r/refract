@@ -4,6 +4,7 @@
 #include <vector>
 #include "formats/bsp.h"
 #include "core/log.h"
+#include "core/lzma.h"
 #include <cstring>
 #include <cstdlib>
 #include <sstream>
@@ -11,15 +12,16 @@
 namespace rf {
 
 namespace {
-struct Lump { int ofs = 0, len = 0, ver = 0; };
+struct Lump { int ofs = 0, len = 0, ver = 0; const uint8_t* ptr = nullptr; };
 
-template <class T> bool readArr(const Bytes& d, const Lump& l, size_t stride, std::vector<T>& out,
+// l.ptr/l.len describe the (already decompressed, bounds-checked) lump payload.
+template <class T> bool readArr(const Bytes&, const Lump& l, size_t stride, std::vector<T>& out,
                                 void (*conv)(const uint8_t*, T&)) {
     if (l.len <= 0) return true;
-    if ((size_t)l.ofs + (size_t)l.len > d.size() || l.ofs < 0) return false;
+    if (!l.ptr) return false;
     size_t n = (size_t)l.len / stride;
     out.resize(n);
-    for (size_t i = 0; i < n; i++) conv(d.data() + l.ofs + i * stride, out[i]);
+    for (size_t i = 0; i < n; i++) conv(l.ptr + i * stride, out[i]);
     return true;
 }
 template <class T> T rd(const uint8_t* p) { T v; std::memcpy(&v, p, sizeof(T)); return v; }
@@ -96,10 +98,23 @@ bool loadBsp(const Bytes& d, Bsp& b, std::string& err) {
         if (parseLumps(true) > 0) { err = "corrupt lump directory"; return false; }
         RF_LOG("bsp: using alternate lump_t layout");
     }
+    // Resolve each lump's payload pointer; LZMA-compressed lumps are decompressed into owned storage.
+    std::vector<Bytes> storage;
+    storage.reserve(64);
     for (int i = 0; i < 64; i++) {
-        if (L[i].len >= 4 && std::memcmp(d.data() + L[i].ofs, "LZMA", 4) == 0 && i != LUMP_PAKFILE) {
-            RF_LOG("bsp: lump %d is LZMA-compressed (not supported yet), ignoring", i);
-            L[i].len = 0;
+        if (L[i].len <= 0) { L[i].len = 0; continue; }
+        L[i].ptr = d.data() + L[i].ofs;
+        if (L[i].len >= 4 && std::memcmp(L[i].ptr, "LZMA", 4) == 0 && i != LUMP_PAKFILE) {
+            Bytes dec;
+            if (decompressValveLzma(L[i].ptr, (size_t)L[i].len, dec) && dec.size() <= 0x7FFFFFFF) {
+                storage.push_back(std::move(dec));
+                L[i].ptr = storage.back().data();
+                L[i].len = (int)storage.back().size();
+                if (L[i].len == 0) L[i].ptr = nullptr;
+            } else {
+                RF_LOG("bsp: lump %d is LZMA-compressed but failed to decompress, ignoring", i);
+                L[i].len = 0; L[i].ptr = nullptr;
+            }
         }
     }
 
@@ -144,18 +159,77 @@ bool loadBsp(const Bytes& d, Bsp& b, std::string& err) {
     const Lump& sd = L[LUMP_TEXDATA_STRING_DATA];
     const Lump& st = L[LUMP_TEXDATA_STRING_TABLE];
     for (int i = 0; i + 4 <= st.len; i += 4) {
-        int off = rd<int>(d.data() + st.ofs + i);
+        int off = rd<int>(st.ptr + i);
         std::string s;
         if (off >= 0 && off < sd.len) {
-            const char* c = (const char*)d.data() + sd.ofs + off;
+            const char* c = (const char*)sd.ptr + off;
             size_t mx = sd.len - off; size_t k = 0; while (k < mx && c[k]) k++;
             s.assign(c, k);
         }
         b.texNames.push_back(s);
     }
 
+    // brush -> model ownership: walk each model's node tree down to its leafs' brush lists
+    b.brushModel.assign(b.brushes.size(), -1);
+    {
+        const Lump& ln = L[LUMP_NODES]; const Lump& ll = L[LUMP_LEAFS]; const Lump& lb = L[LUMP_LEAFBRUSHES];
+        int nNodes = ln.len / 32, nLeafs = ll.len / 32, nLB = lb.len / 2;   // v20/21 dnode_t and dleaf_t are 32 bytes
+        if (b.version < 20 && ll.len % 56 == 0) nLeafs = ll.len / 56;      // v19 leafs carry ambient lighting
+        int leafStride = (b.version < 20 && ll.len % 56 == 0) ? 56 : 32;
+        if (nNodes > 0 && nLeafs > 0 && ln.ptr && ll.ptr && lb.ptr) {
+            std::vector<int> stack;
+            for (int m = (int)b.models.size() - 1; m >= 0; m--) {   // world last so it never steals entity brushes
+                stack.assign(1, b.models[m].headnode);
+                int guard = 0;
+                while (!stack.empty() && guard++ < 4000000) {
+                    int n = stack.back(); stack.pop_back();
+                    if (n >= 0) {
+                        if (n >= nNodes) continue;
+                        const uint8_t* p = ln.ptr + n * 32;
+                        stack.push_back(rd<int>(p + 4)); stack.push_back(rd<int>(p + 8));
+                    } else {
+                        int leaf = -1 - n; if (leaf >= nLeafs) continue;
+                        const uint8_t* p = ll.ptr + leaf * leafStride;
+                        int lbOfs = leafStride == 32 ? 24 : 24;
+                        int first = rd<uint16_t>(p + lbOfs), cnt = rd<uint16_t>(p + lbOfs + 2);
+                        for (int k = 0; k < cnt && first + k < nLB; k++) {
+                            int bi = rd<uint16_t>(lb.ptr + (first + k) * 2);
+                            if (bi < (int)b.brushModel.size() && (b.brushModel[bi] < 0 || m > 0)) b.brushModel[bi] = m;
+                        }
+                    }
+                }
+            }
+        }
+        // fallback (no tree / unreferenced brushes): smallest non-world model whose bounds contain the brush
+        for (size_t bi = 0; bi < b.brushes.size(); bi++) {
+            if (b.brushModel[bi] >= 0) continue;
+            const BspBrush& br = b.brushes[bi];
+            Vec3 mn{-1e9f, -1e9f, -1e9f}, mx{1e9f, 1e9f, 1e9f};
+            for (int s = 0; s < br.numSides; s++) {
+                int si = br.firstSide + s; if (si < 0 || si >= (int)b.brushSides.size()) continue;
+                if (b.brushSides[si].plane >= b.planes.size()) continue;
+                const BspPlane& pl = b.planes[b.brushSides[si].plane];
+                for (int a = 0; a < 3; a++) {
+                    if (pl.n[a] > 0.9999f) mx[a] = std::min(mx[a], pl.d);
+                    else if (pl.n[a] < -0.9999f) mn[a] = std::max(mn[a], -pl.d);
+                }
+            }
+            int best = 0; float bestVol = 1e30f;
+            for (int m = 1; m < (int)b.models.size(); m++) {
+                const BspModel& md = b.models[m];
+                // model bounds are stored in model space; brushes too (both relative to the entity origin)
+                if (mn.x >= md.mins.x - 0.5f && mn.y >= md.mins.y - 0.5f && mn.z >= md.mins.z - 0.5f &&
+                    mx.x <= md.maxs.x + 0.5f && mx.y <= md.maxs.y + 0.5f && mx.z <= md.maxs.z + 0.5f) {
+                    Vec3 s = md.maxs - md.mins; float v = s.x * s.y * s.z;
+                    if (v < bestVol) { bestVol = v; best = m; }
+                }
+            }
+            b.brushModel[bi] = best;
+        }
+    }
+
     const Lump& el = L[LUMP_ENTITIES];
-    if (el.len > 0) b.entities = parseEntityLump(std::string((const char*)d.data() + el.ofs, el.len));
+    if (el.len > 0) b.entities = parseEntityLump(std::string((const char*)el.ptr, el.len));
     const Lump& pk = L[LUMP_PAKFILE];
     if (pk.len > 0) b.pakfile.assign(d.begin() + pk.ofs, d.begin() + pk.ofs + pk.len);
 

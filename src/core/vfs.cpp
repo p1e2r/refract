@@ -1,6 +1,7 @@
 // Virtual filesystem: loose directories, VPK archives, in-memory zips. MIT licensed.
 #include "core/vfs.h"
 #include "core/log.h"
+#include "core/lzma.h"
 
 #include <algorithm>
 #include <cctype>
@@ -179,7 +180,23 @@ public:
         if (!mz_zip_reader_file_stat(&zip, it->second, &st)) return std::nullopt;
         Bytes out((size_t)st.m_uncomp_size);
         if (st.m_uncomp_size == 0) return out;
+        if (st.m_method == 14) return readLzmaEntry(st, std::move(out));
         if (!mz_zip_reader_extract_to_mem(&zip, it->second, out.data(), out.size(), 0)) return std::nullopt;
+        return out;
+    }
+    // Zip method 14 (LZMA), which miniz refuses: parse the local header ourselves.
+    // Entry data = { u8 verMajor, u8 verMinor, u16 propsSize(=5), u8 props[5], raw LZMA stream }.
+    std::optional<Bytes> readLzmaEntry(const mz_zip_archive_file_stat& st, Bytes out) {
+        const uint64_t ofs = st.m_local_header_ofs, total = data.size();
+        if (ofs > total || total - ofs < 30) return std::nullopt;
+        const uint8_t* h = data.data() + ofs;
+        uint32_t sig = (uint32_t)h[0] | ((uint32_t)h[1] << 8) | ((uint32_t)h[2] << 16) | ((uint32_t)h[3] << 24);
+        if (sig != 0x04034b50u) return std::nullopt;
+        uint64_t start = ofs + 30 + rd16(h + 26) + rd16(h + 28);
+        if (start > total || st.m_comp_size > total - start || st.m_comp_size < 9) return std::nullopt;
+        const uint8_t* p = data.data() + start;
+        if (rd16(p + 2) != 5) return std::nullopt;
+        if (!lzmaDecode(p + 4, p + 9, (size_t)st.m_comp_size - 9, out.data(), out.size())) return std::nullopt;
         return out;
     }
     bool exists(const std::string& np) override { return index.count(np) != 0; }
