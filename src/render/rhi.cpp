@@ -58,6 +58,11 @@ bool writePng(const std::string& path, const uint8_t* rgba, int w, int h) {
     return true;
 }
 
+bool bcDisabledByEnv() {
+    const char* v = SDL_getenv("REFRACT_NO_BC");
+    return v && *v && *v != '0';
+}
+
 int mipCount(int w, int h) {
     int n = 1;
     while (w > 1 || h > 1) { w = std::max(1, w / 2); h = std::max(1, h / 2); n++; }

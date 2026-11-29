@@ -154,6 +154,7 @@ Device& dev();
 void setDevice(Device* d);
 
 // Helpers shared by backends
+bool bcDisabledByEnv();   // REFRACT_NO_BC=1 forces the CPU DXT-decode path (testing)
 uint16_t floatToHalf(float f);
 bool writePng(const std::string& path, const uint8_t* rgba, int w, int h);   // rows top-first
 int mipCount(int w, int h);

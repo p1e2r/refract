@@ -48,7 +48,7 @@ public:
 
     Backend backend() const override { return Backend::GL; }
     const char* description() const override { return desc_.c_str(); }
-    bool supportsBC() const override { return glHasS3TC(); }
+    bool supportsBC() const override { return glHasS3TC() && !bcDisabledByEnv(); }
 
     Texture* createTexture(const TextureDesc& d, const void* const* mipData, const size_t* mipSizes) override;
     void destroyTexture(Texture* t) override;
