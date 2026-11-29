@@ -49,6 +49,16 @@ Binaries are also built by CI for each push (see Actions artifacts) and attached
 - `--map <name>` — skip the launcher and load a map, e.g. `--map sp_a1_intro1`
 - `--script <file>` — run a scripted test (`map`, `pos`, `ang`, `wait`, `fwd`, `shoot blue|orange`, `shot file.png`, `print`, `quit`)
 
+## Sharing a test pack
+
+To help debug a specific map without sending a whole install, export just the files it uses from your own install:
+
+```
+refract --export-pack pack.zip sp_a1_intro1,sp_a2_laser_intro
+```
+
+The pack contains the maps plus the materials, textures, models, sounds, particles and UI data they reference. Keep it private: it is your copy of the game's files. Add `--no-ui` / `--no-sounds` to make it smaller, or `--root "<Portal 2 folder>"` to read from a folder instead of the imported data.
+
 ## Testing without the game
 
 `tools/make_test_install.py OUTDIR` builds a tiny **synthetic** install (original procedural textures, a test chamber BSP, VPKs) and a zip of it, so the importer, parsers, renderer and portals can be tested in CI without any Valve files. Unit tests: `cmake -B build -DREFRACT_TESTS=ON && cmake --build build && ctest --test-dir build`.
