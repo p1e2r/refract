@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
 
+env:
+  MOLTENVK_VERSION: v1.4.2
+
 jobs:
   build:
     strategy:
@@ -17,40 +20,106 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact: refract-linux
-            binary: build/refract
           - os: macos-14
             artifact: refract-macos
-            binary: build/refract
           - os: windows-latest
             artifact: refract-windows
-            binary: build/Release/refract.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
+      # ---------------------------------------------------------------- Linux
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgl1-mesa-dev libx11-dev libxext-dev libxrandr-dev \
             libxcursor-dev libxi-dev libxss-dev libwayland-dev libxkbcommon-dev \
-            libegl1-mesa-dev libpulse-dev libasound2-dev ninja-build
+            libegl1-mesa-dev libpulse-dev libasound2-dev ninja-build \
+            mesa-vulkan-drivers vulkan-validationlayers xvfb python3-numpy
 
       - name: Configure (Linux)
         if: runner.os == 'Linux'
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 
-      - name: Configure (macOS / Windows)
-        if: runner.os != 'Linux'
+      # ---------------------------------------------------------------- macOS (universal .app with MoltenVK)
+      - name: Fetch MoltenVK (universal dylib)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p mvk
+          curl -fsSL -o mvk/MoltenVK-macos.tar \
+            "https://github.com/KhronosGroup/MoltenVK/releases/download/${MOLTENVK_VERSION}/MoltenVK-macos.tar"
+          tar -xf mvk/MoltenVK-macos.tar -C mvk
+          lipo -info mvk/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib
+
+      - name: Configure (macOS)
+        if: runner.os == 'macOS'
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          -DREFRACT_MOLTENVK="$PWD/mvk/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"
+
+      # ---------------------------------------------------------------- Windows (MSVC; vulkan-1.dll is loaded at runtime)
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      # ---------------------------------------------------------------- package
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          cp build/refract dist/
+          chmod +x dist/refract
+
+      - name: Smoke test (Linux, lavapipe + GL fallback, synthetic content only)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          python3 tools/make_test_install.py /tmp/fixture
+          printf 'map rf_test_chamber\nwait 20\nshot shot_vulkan.png\nquit\n' > vk.txt
+          printf 'map rf_test_chamber\nwait 20\nshot shot_gl.png\nquit\n' > gl.txt
+          xvfb-run -a -s "-screen 0 1280x720x24" ./build/refract --import /tmp/fixture/test_install.zip \
+            --renderer vulkan --vk-validate --script vk.txt --size 960 540 2>&1 | tee vk.log
+          xvfb-run -a -s "-screen 0 1280x720x24" ./build/refract --renderer gl --script gl.txt --size 960 540 2>&1 | tee gl.log
+          test -f shot_vulkan.png && test -f shot_gl.png
+          ! grep -q "vk-validation ERROR" vk.log
+
+      - name: Upload smoke-test screenshots
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots
+          path: shot_*.png
+          if-no-files-found: ignore
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          APP=build/Refract.app
+          test -f "$APP/Contents/Frameworks/libMoltenVK.dylib"
+          test -f "$APP/Contents/Resources/vulkan/icd.d/MoltenVK_icd.json"
+          cp mvk/MoltenVK/LICENSE "$APP/Contents/Resources/MoltenVK-LICENSE.txt"
+          lipo -info "$APP/Contents/MacOS/Refract"
+          codesign --force --deep --sign - "$APP"
+          mkdir -p dist
+          ditto -c -k --keepParent "$APP" dist/Refract-macos.zip
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp build/Release/refract.exe dist/
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.binary }}
+          path: dist/*
           if-no-files-found: error
 
   release:
@@ -64,12 +133,12 @@ jobs:
 
       - name: Package
         run: |
-          cd artifacts
-          for d in refract-linux refract-macos refract-windows; do
-            (cd "$d" && chmod +x refract* 2>/dev/null || true && zip -r "../$d.zip" .)
-          done
+          mkdir -p out
+          (cd artifacts/refract-linux && chmod +x refract && zip -r ../../out/refract-linux.zip .)
+          (cd artifacts/refract-windows && zip -r ../../out/refract-windows.zip .)
+          cp artifacts/refract-macos/Refract-macos.zip out/refract-macos.zip
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*.zip
+          files: out/*.zip
           generate_release_notes: true

@@ -139,7 +139,56 @@ target_link_libraries(refract PRIVATE volk vma)
 target_link_libraries(refract PRIVATE SDL3::SDL3-static imgui miniz Jolt)
 if(APPLE)
   target_link_libraries(refract PRIVATE "-framework OpenGL")
-  set_target_properties(refract PROPERTIES MACOSX_BUNDLE OFF)
+  # Refract.app: high-DPI bundle; Vulkan via MoltenVK bundled in Contents/Frameworks (loaded at runtime, see
+  # rhi::prepareVulkanLoader). Without MoltenVK the app still runs on the OpenGL 4.1 fallback.
+  option(REFRACT_MACOS_BUNDLE "Build Refract.app" ON)
+  set(REFRACT_MOLTENVK "" CACHE FILEPATH "libMoltenVK.dylib to bundle (e.g. from the KhronosGroup/MoltenVK release, universal)")
+  set(REFRACT_VULKAN_LOADER "" CACHE FILEPATH "Optional libvulkan.1.dylib to bundle (Vulkan loader; enables validation layers)")
+  if(NOT REFRACT_MOLTENVK)
+    find_library(RF_MOLTENVK_LIB NAMES MoltenVK PATHS /opt/homebrew/lib /usr/local/lib NO_DEFAULT_PATH)
+    if(RF_MOLTENVK_LIB)
+      set(REFRACT_MOLTENVK ${RF_MOLTENVK_LIB})
+    endif()
+  endif()
+  if(REFRACT_MACOS_BUNDLE)
+    set_target_properties(refract PROPERTIES
+      MACOSX_BUNDLE ON
+      OUTPUT_NAME Refract
+      MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Info.plist.in
+      MACOSX_BUNDLE_BUNDLE_NAME Refract
+      MACOSX_BUNDLE_GUI_IDENTIFIER com.p1e2r.refract
+      MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+      MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
+    set(RF_APP_CONTENTS $<TARGET_BUNDLE_CONTENT_DIR:refract>)
+    set(RF_ICD_PATH "../../../Frameworks/libMoltenVK.dylib")   # relative to Contents/Resources/vulkan/icd.d
+  else()
+    set(RF_APP_CONTENTS $<TARGET_FILE_DIR:refract>)
+    set(RF_ICD_PATH "./libMoltenVK.dylib")
+  endif()
+  if(REFRACT_MOLTENVK)
+    message(STATUS "Bundling MoltenVK: ${REFRACT_MOLTENVK}")
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/MoltenVK_icd.json
+      "{\n  \"file_format_version\": \"1.0.0\",\n  \"ICD\": {\n    \"library_path\": \"${RF_ICD_PATH}\",\n    \"api_version\": \"1.2.0\",\n    \"is_portability_driver\": true\n  }\n}\n")
+    if(REFRACT_MACOS_BUNDLE)
+      set(RF_FW ${RF_APP_CONTENTS}/Frameworks)
+      set(RF_ICD_DIR ${RF_APP_CONTENTS}/Resources/vulkan/icd.d)
+    else()
+      set(RF_FW ${RF_APP_CONTENTS})
+      set(RF_ICD_DIR ${RF_APP_CONTENTS})
+    endif()
+    add_custom_command(TARGET refract POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${RF_FW} ${RF_ICD_DIR}
+      COMMAND ${CMAKE_COMMAND} -E copy ${REFRACT_MOLTENVK} ${RF_FW}/libMoltenVK.dylib
+      COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_BINARY_DIR}/MoltenVK_icd.json ${RF_ICD_DIR}/MoltenVK_icd.json
+      VERBATIM)
+    if(REFRACT_VULKAN_LOADER)
+      add_custom_command(TARGET refract POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy ${REFRACT_VULKAN_LOADER} ${RF_FW}/libvulkan.1.dylib
+        VERBATIM)
+    endif()
+  else()
+    message(STATUS "MoltenVK not found: Refract.app will use a system Vulkan loader if present, else OpenGL")
+  endif()
 elseif(WIN32)
   target_link_libraries(refract PRIVATE opengl32)
   set_target_properties(refract PROPERTIES WIN32_EXECUTABLE ON)

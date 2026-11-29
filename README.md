@@ -32,24 +32,35 @@ Import notes:
 | F6 / F9 | Quick save / quick load |
 | ` (backtick) | Console: `setpos`, `setpos_exact`, `setang`, `getpos`, `map`, `noclip`, `save`, `load` |
 
+## Requirements
+
+- **GPU:** Vulkan 1.1 (Windows/Linux driver; on macOS the bundled MoltenVK, macOS 11+, Apple Silicon or Intel). If Vulkan is not available Refract falls back to **OpenGL 4.1** automatically (or force it with `--renderer gl`).
+- **Linux runtime:** the Vulkan loader (`libvulkan1`) plus your GPU's Vulkan driver (Mesa `mesa-vulkan-drivers`, NVIDIA, ...).
+- **Windows runtime:** `vulkan-1.dll`, installed with any current GPU driver.
+
 ## Building
 
-Dependencies (SDL3, miniz, Dear ImGui) are fetched automatically by CMake. Requires CMake 3.24+ and a C++20 compiler.
+Dependencies (SDL3, miniz, Dear ImGui, Jolt, Vulkan-Headers, volk, VulkanMemoryAllocator and glslang) are fetched automatically by CMake. No Vulkan SDK is needed: shaders (GLSL 450 in `src/render/shaders/`) are compiled to SPIR-V at build time by the fetched glslang and embedded in the binary, and the Vulkan library is loaded at runtime. Requires CMake 3.24+ and a C++20 compiler.
 
 - **Linux:** install X11/GL dev packages first, e.g. on Debian/Ubuntu:
   `sudo apt install build-essential cmake ninja-build libgl1-mesa-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libwayland-dev libxkbcommon-dev libegl1-mesa-dev libpulse-dev libasound2-dev`
   then `./build.sh`
-- **macOS:** install Xcode command line tools and CMake, then `./build.sh`
+- **macOS:** install Xcode command line tools and CMake, then `./build.sh`. This builds `build/Refract.app` (high-DPI). For Vulkan, MoltenVK is copied into the app: either `brew install molten-vk` (found automatically) or download `MoltenVK-macos.tar` from the [MoltenVK releases](https://github.com/KhronosGroup/MoltenVK/releases) and pass `-DREFRACT_MOLTENVK=/path/to/libMoltenVK.dylib`. Optionally add `-DREFRACT_VULKAN_LOADER=/path/to/libvulkan.1.dylib` to bundle the Vulkan loader too (needed for validation layers). For a universal app add `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`.
 - **Windows:** install Visual Studio (MSVC) and CMake, then run `build.bat`
 
 Or manually: `cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release`.
-Binaries are also built by CI for each push (see Actions artifacts) and attached to tagged releases.
+Binaries are also built by CI for each push (see Actions artifacts: Linux binary, Windows `.exe`, universal macOS `Refract.app` with MoltenVK) and attached to tagged releases.
+
+macOS app layout: `Refract.app/Contents/Frameworks/libMoltenVK.dylib` (+ optional `libvulkan.1.dylib`) and `Contents/Resources/vulkan/icd.d/MoltenVK_icd.json`. At startup Refract points SDL at the bundled loader (or straight at MoltenVK) and sets `VK_ICD_FILENAMES`/`VK_DRIVER_FILES` to the bundled ICD unless you already set them. The same files placed next to a plain `refract` binary work too.
 
 ## Command line
 
 - `--import <zip-or-folder>` — import game files without the UI
 - `--root <install-root>` — use an install folder directly for this run
 - `--map <name>` — skip the launcher and load a map, e.g. `--map sp_a1_intro1`
+- `--renderer vulkan|gl` — pick the renderer (default `vulkan`, with automatic OpenGL fallback); the `REFRACT_RENDERER` environment variable does the same
+- `--vk-validate` — enable the Khronos validation layer when installed (errors are logged and counted)
+- `--size <w> <h>` — initial window size
 - `--script <file>` — run a scripted test (`map`, `pos`, `ang`, `wait`, `fwd`, `shoot blue|orange`, `shot file.png`, `print`, `quit`)
 
 ## Sharing a test pack
