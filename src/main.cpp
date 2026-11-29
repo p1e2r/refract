@@ -187,7 +187,11 @@ void launcherUI() {
 
     ImGui::BeginChild("left", {vp->Size.x * 0.42f, 0}, ImGuiChildFlags_None);
     ImGui::SeparatorText("Game files");
-    if (A.gameRoot.empty()) ImGui::TextWrapped("No game files yet. Zip your Portal 2 install folder (Steam > Portal 2 > Manage > Browse local files, then zip the \"Portal 2\" folder - Mac or Windows) and import it, or pick the folder directly.");
+    if (A.gameRoot.empty()) {
+        ImGui::TextWrapped("No game files yet. Select your Portal 2 install: the \"Portal 2\" folder itself, or a .zip of it (Windows, Linux or macOS). Find it via Steam > Portal 2 > Manage > Browse local files.");
+        ImGui::TextDisabled("On a Mac, zip the whole folder in Finder (right-click > Compress); zips over 4 GB are fine, and the .app, .dylib and Finder junk are skipped automatically.");
+        ImGui::TextDisabled("Nothing is bundled or downloaded: your files are copied into Refract's data folder and checked for corruption.");
+    }
     else ImGui::TextWrapped("Using: %s", A.gameRoot.c_str());
     bool busy = A.import.running;
     ImGui::BeginDisabled(busy);
