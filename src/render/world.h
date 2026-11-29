@@ -31,7 +31,18 @@ public:
     int faceCount() const { return (int)batches_.size(); }
     // average linear lightmap color per BSP face (flat layer); {0,0,0} if unlit / unknown
     Vec3 faceLight(int face) const { return face >= 0 && face < (int)faceLight_.size() ? faceLight_[face] : Vec3{0.5f, 0.5f, 0.5f}; }
+    // Lightmap atlas layout per BSP face (used by the paint maps, src/game/paint): atlas texel of luxel (0,0)
+    // (x < 0: face has no lightmap), luxel count, bumped. lm UV = (x + s + 0.5) / atlasW, s = luxel coord from lmMins.
+    struct FaceLm { int x = -1, y = -1, w = 0, h = 0; bool bump = false; };
+    const std::vector<FaceLm>& faceLightmaps() const { return faceLm_; }
+    int lmAtlasW() const { return lmW_; }
+    int lmAtlasH() const { return lmH_; }
+    rhi::Texture* lightmapTex(int layer) const { return layer >= 0 && layer < 4 ? lmTex_[layer] : nullptr; }
+    rhi::Texture* envTex() const { return envTex_; }
+    const std::vector<Vec3>& cubemapPositions() const { return cubePos_; }
 private:
+    std::vector<FaceLm> faceLm_;
+    int lmW_ = 0, lmH_ = 0;
     rhi::Buffer* vbo_ = nullptr;
     rhi::Texture* lmTex_[4] = {};
     rhi::Shader* prog_ = nullptr;

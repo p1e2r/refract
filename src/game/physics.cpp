@@ -396,6 +396,7 @@ void Physics::setTransform(int h, const Xf& xf) {
     if (im.recs[h].kind == 2) im.recs[h].prevC = im.recs[h].c = center(h);
 }
 void Physics::setGravityFactor(int h, float g) { if (im_->valid(h)) im_->bi().SetGravityFactor(im_->recs[h].id, g); }
+void Physics::setSurface(int h, float f, float r) { if (im_->valid(h)) { im_->bi().SetFriction(im_->recs[h].id, f); im_->bi().SetRestitution(im_->recs[h].id, r); } }
 void Physics::wake(int h) { if (im_->valid(h) && im_->recs[h].added) im_->bi().ActivateBody(im_->recs[h].id); }
 bool Physics::sleeping(int h) const { return im_->valid(h) && !im_->bi().IsActive(im_->recs[h].id); }
 void Physics::bounds(int h, Vec3& mn, Vec3& mx) const {

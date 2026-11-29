@@ -70,6 +70,7 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
 
     Atlas atlas;
     faceLight_.assign(bsp.faces.size(), Vec3{0.5f, 0.5f, 0.5f});
+    faceLm_.assign(bsp.faces.size(), FaceLm{});
     std::map<std::pair<int, Material*>, std::vector<WorldVertex>> opaque, trans;
     std::map<std::pair<int, Material*>, Vec3> transCenter;
     int skipped = 0;
@@ -128,6 +129,7 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
             Vec3 avg{};
             for (int k = 0; k < lw * lh; k++) avg += decodeLux(bsp.lighting[base + k]);
             faceLight_[ref.face] = avg / (float)(lw * lh);
+            faceLm_[ref.face] = FaceLm{ax + 1, ay + 1, lw, lh, bumpLM};
         } else hasLM = false;
 
         float faceCube = -1.f;
@@ -235,6 +237,7 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
             lmTex_[L] = D.createTexture(d, &p, &sz);
         }
     }
+    lmW_ = atlas.w; lmH_ = atlas.h;
     RF_LOG("world: %zu verts, %zu batches, lightmap atlas %dx%d, %d faces skipped", all.size(), batches_.size(), atlas.w, atlas.h, skipped);
     return true;
 }

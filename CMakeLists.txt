@@ -119,6 +119,38 @@ FetchContent_Declare(JoltPhysics
   SOURCE_SUBDIR Build)
 FetchContent_MakeAvailable(JoltPhysics)
 
+# ---- Squirrel 3.2 (MIT) for VScript: core + sqstdlib (blob, math, string, aux; no io/system) ----
+FetchContent_Declare(squirrel
+  GIT_REPOSITORY https://github.com/albertodemichelis/squirrel.git
+  GIT_TAG v3.2
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR none)
+FetchContent_MakeAvailable(squirrel)
+file(GLOB RF_SQ_CORE ${squirrel_SOURCE_DIR}/squirrel/*.cpp)
+add_library(rf_squirrel STATIC ${RF_SQ_CORE}
+  ${squirrel_SOURCE_DIR}/sqstdlib/sqstdaux.cpp ${squirrel_SOURCE_DIR}/sqstdlib/sqstdblob.cpp
+  ${squirrel_SOURCE_DIR}/sqstdlib/sqstdstream.cpp ${squirrel_SOURCE_DIR}/sqstdlib/sqstdmath.cpp
+  ${squirrel_SOURCE_DIR}/sqstdlib/sqstdstring.cpp ${squirrel_SOURCE_DIR}/sqstdlib/sqstdrex.cpp)
+target_include_directories(rf_squirrel SYSTEM PUBLIC ${squirrel_SOURCE_DIR}/include)
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+  target_compile_definitions(rf_squirrel PUBLIC _SQ64)
+endif()
+if(MSVC)
+  target_compile_options(rf_squirrel PRIVATE /w)
+  target_compile_definitions(rf_squirrel PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+  target_compile_options(rf_squirrel PRIVATE -w -fno-strict-aliasing)
+endif()
+
+# ---- dr_libs (dr_mp3 for MP3 decoding; public domain / MIT-0, header-only) ----
+FetchContent_Declare(dr_libs
+  GIT_REPOSITORY https://github.com/mackron/dr_libs.git
+  GIT_TAG dfbebc36e7a17a0f9511798c1bd77d96f0e74413
+  SOURCE_SUBDIR none)
+FetchContent_MakeAvailable(dr_libs)
+add_library(rf_dr_libs INTERFACE)
+target_include_directories(rf_dr_libs SYSTEM INTERFACE ${dr_libs_SOURCE_DIR})
+
 # ---- Refract ----
 file(GLOB_RECURSE REFRACT_SRC CONFIGURE_DEPENDS src/*.cpp)
 # Shaders: GLSL 450 sources compiled to SPIR-V at build time and embedded (plus GLSL text for the GL fallback)
@@ -136,7 +168,8 @@ add_executable(refract ${REFRACT_SRC} ${RF_SHADER_GEN})
 target_include_directories(refract PRIVATE src)
 target_link_libraries(refract PRIVATE volk vma)
 # Jolt's PUBLIC compile definitions (JPH_*) propagate to refract through this link.
-target_link_libraries(refract PRIVATE SDL3::SDL3-static imgui miniz Jolt)
+target_link_libraries(refract PRIVATE SDL3::SDL3-static imgui miniz Jolt rf_squirrel)
+target_link_libraries(refract PRIVATE rf_dr_libs)
 if(APPLE)
   target_link_libraries(refract PRIVATE "-framework OpenGL")
   # Refract.app: high-DPI bundle; Vulkan via MoltenVK bundled in Contents/Frameworks (loaded at runtime, see
@@ -214,4 +247,18 @@ if(REFRACT_TESTS)
   target_include_directories(test_vtf PRIVATE src)
   add_test(NAME formats_vfs COMMAND test_formats_vfs)
   add_test(NAME vtf COMMAND test_vtf)
+  # audio: decoders, soundscripts/soundscapes, offline mixer (no audio device needed)
+  add_executable(test_audio tests/test_audio.cpp src/audio/decode.cpp src/audio/mixer.cpp src/audio/soundscripts.cpp
+    src/audio/audio.cpp src/core/vfs.cpp src/core/lzma.cpp src/formats/keyvalues.cpp)
+  target_include_directories(test_audio PRIVATE src)
+  target_link_libraries(test_audio PRIVATE miniz rf_dr_libs SDL3::SDL3-static)
+  add_test(NAME audio COMMAND test_audio)
+  set_tests_properties(audio PROPERTIES ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
+  # VScript: Squirrel VM + API on a bare EntitySystem, original test scripts in tests/vscripts/
+  add_executable(test_vscript tests/test_vscript.cpp src/script/vscript.cpp src/game/entities.cpp src/formats/bsp.cpp
+    src/core/vfs.cpp src/core/lzma.cpp)
+  target_include_directories(test_vscript PRIVATE src)
+  target_link_libraries(test_vscript PRIVATE miniz rf_squirrel)
+  target_compile_definitions(test_vscript PRIVATE RF_TEST_VSCRIPTS="${CMAKE_CURRENT_SOURCE_DIR}/tests/vscripts")
+  add_test(NAME vscript COMMAND test_vscript)
 endif()

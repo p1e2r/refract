@@ -3,8 +3,12 @@
 #include <string>
 #include <vector>
 #include "game/game.h"
+#include "game/elements/elements.h"
 #include "render/rhi.h"
 #include "core/log.h"
+#include "script/vscript.h"
+#include "scenes/scene_entities.h"
+#include "audio/entity_sounds.h"
 #include <cmath>
 #include <chrono>
 #include <fstream>
@@ -21,12 +25,27 @@ void Settings::load(const std::string& path) {
         else if (k == "portal_depth") portalDepth = (int)v; else if (k == "fullscreen") fullscreen = v != 0;
         else if (k == "vsync") vsync = v != 0; else if (k == "max_tex") maxTexDim = (int)v;
         else if (k == "exposure") exposure = v;
+        else if (k == "subtitles") subtitles = (int)v;
+        else if (k == "vol_master") masterVolume = std::clamp(v, 0.f, 1.f);
+        else if (k == "vol_music") musicVolume = std::clamp(v, 0.f, 1.f);
+        else if (k == "vol_voice") voiceVolume = std::clamp(v, 0.f, 1.f);
+        else if (k == "vol_effects") effectsVolume = std::clamp(v, 0.f, 1.f);
     }
+}
+void Settings::applyAudio(Audio* a) const {
+    if (!a) return;
+    a->setMasterVolume(masterVolume);
+    a->setChannelVolume(SoundChannel::Music, musicVolume);
+    a->setChannelVolume(SoundChannel::Voice, voiceVolume);
+    a->setChannelVolume(SoundChannel::Effects, effectsVolume);
+    a->setChannelVolume(SoundChannel::Ambient, effectsVolume);
 }
 void Settings::save(const std::string& path) const {
     std::ofstream f(path);
     f << "fov " << fov << "\nsensitivity " << sensitivity << "\nportal_depth " << portalDepth << "\nfullscreen " << fullscreen
-      << "\nvsync " << vsync << "\nmax_tex " << maxTexDim << "\nexposure " << exposure << "\n";
+      << "\nvsync " << vsync << "\nmax_tex " << maxTexDim << "\nexposure " << exposure << "\nsubtitles " << subtitles
+      << "\nvol_master " << masterVolume << "\nvol_music " << musicVolume << "\nvol_voice " << voiceVolume
+      << "\nvol_effects " << effectsVolume << "\n";
 }
 
 // ---------------------------------------------------------------- constants (Source-like units: inches)
@@ -92,6 +111,8 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     col_.build(bsp_);
     stage("collision");
     sim_.load(bsp_, &extra_, *this);
+    if (audio_) { audio_->onMapLoaded(name); registerEntitySounds(sim_, *audio_, *this); }   // ambient_generic, soundscapes, default sounds
+    registerSceneEntities(sim_, *this);   // choreographed scenes + closed captions
     stage("entities+physics");
     {
         models_.clear();
@@ -99,6 +120,9 @@ bool Game::loadMap(const std::string& name, std::string& err) {
         buildStaticProps();
     }
     stage("props+overlays");
+    particles_.loadMap(name);
+    registerParticleEntities();
+    stage("particles");
     mapName = name;
     // spawn
     origin = {0, 0, 0}; yaw = 0; pitch = 0;
@@ -120,6 +144,8 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     portals[1].color = {1.f, 0.55f, 0.1f};
     buildChangeLevels();
     pendingLevel.clear(); pendingLandmark.clear();
+    if (!scripts_) scripts_ = std::make_shared<ScriptSystem>();
+    startGameScripts(*this, vfs_, *scripts_);   // mapspawn.nut + entity vscripts
     loaded_ = true;
     stage("spawn");
     RF_LOG("loaded %s in %lld ms:%s", name.c_str(),
@@ -128,6 +154,9 @@ bool Game::loadMap(const std::string& name, std::string& err) {
 }
 
 void Game::unload() {
+    particles_.clear();
+    if (scripts_) scripts_->shutdown();
+    if (audio_) { audio_->stopAll(); clearEntitySounds(*this); }
     sim_.unload();
     world_.destroy();
     overlays_.destroy();
@@ -267,6 +296,8 @@ void Game::move(const Input& in, float dt) {
     Vec3 wish = fh * fm + lh * sm;
     float wishSpeed = std::min(1.f, length(wish)) * (ducked ? kDuckSpeed : kMaxSpeed);
     Vec3 wishDir = normalize(wish);
+    // test elements: an excursion funnel owns the velocity (no gravity); faith-plate flights suppress air control
+    if (sim_.elements().playerMove(*this, wishDir * wishSpeed, dt, wishSpeed)) { slideMove(dt); onGround = false; return; }
 
     if (onGround) {
         // friction
@@ -354,9 +385,12 @@ void Game::tick(const Input& in, float dt) {
     if (!noclip && pendingLevel.empty()) checkChangeLevels();
 
     Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
-    if (in.use && !lastUse_) sim_.use(eye(), f);
+    if (in.use && !lastUse_ && !sim_.use(eye(), f)) entitySoundsUseDenied(*this);
     lastUse_ = in.use;
     sim_.tick(dt);
+    particles_.update(dt);
+    tickScenes(dt);
+    if (scripts_) scripts_->tick(dt);   // VScript think functions
     if (!sim_.pendingLevelChange.empty() && pendingLevel.empty()) {
         pendingLevel = sim_.pendingLevelChange; sim_.pendingLevelChange.clear();
         pendingLandmark.clear(); landmarkOffset = {};
@@ -368,8 +402,9 @@ void Game::tick(const Input& in, float dt) {
                 break;
             }
     }
-    if (in.fireBlue) firePortal(0, eye(), f);
-    if (in.fireOrange) firePortal(1, eye(), f);
+    if (in.fireBlue) entitySoundsPortalShot(*this, 0, firePortal(0, eye(), f));
+    if (in.fireOrange) entitySoundsPortalShot(*this, 1, firePortal(1, eye(), f));
+    updateEntitySounds(*this, dt);   // listener + entity/default sounds (no-op without audio)
     for (auto& p : portals) if (p.placed) p.open = std::min(1.f, p.open + dt * 4.f);
     if (messageTime > 0) messageTime -= dt;
 }
@@ -474,9 +509,12 @@ bool Game::firePortal(int which, Vec3 start, Vec3 dir) {
 using rhi::Compare; using rhi::StencilOp;
 
 void Game::initRender() {
+    if (!audio_) { audio_.reset(Audio::create(vfs_)); if (settings) settings->applyAudio(audio_.get()); }
     world_.initShaders();
     models_.init();
     overlays_.init();
+    particles_.init(&vfs_, &ms_);
+    beams_.init();
     sky_.init();
     rhi::VertexLayout L; L.stride = 20; L.count = 2;
     L.attrs[0] = {0, rhi::AttrFmt::F3, 0};
@@ -590,8 +628,10 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     }
 
     world_.draw(vp, eyeP, clip, true, rs_);
+    particles_.draw(vp, eyeP, clip, rs_);
     models_.draw(staticProps_, vp, eyeP, clip, true, ms_, 1.f, rs_);
     models_.draw(simInstances_, vp, eyeP, clip, true, ms_, 1.f, rs_);
+    beams_.draw(sim_.elements(), ms_, vfs_, vp, eyeP, clip, rs_);   // lasers, light bridges, funnels
 
     // rims + closed portals (only one placed)
     rs_.blend = rhi::Blend::Alpha; rs_.depthWrite = false;
@@ -837,6 +877,46 @@ bool Game::loadState(const std::string& path) {
     }
     onGround = false;
     return true;
+}
+
+} // namespace rf
+
+// ---------------------------------------------------------------- particles: info_particle_system
+namespace rf {
+
+void Game::registerParticleEntities() {
+    EntitySystem& es = sim_.ents;
+    auto handleOf = [](Entity& e) { auto it = e.state.find("rf_particle"); return it == e.state.end() ? 0u : (ParticleManager::Handle)it->second; };
+    auto start = [this, handleOf](EntitySystem& sys, Entity& e) {
+        ParticleManager::Handle h = handleOf(e);
+        if (h && particles_.alive(h)) return;
+        h = particles_.spawn(e.get("effect_name"), e.origin, e.angles);
+        e.state["rf_particle"] = (float)h;
+        if (!h) return;
+        for (int i = 1; i < 64; i++) {   // cpointN: named entities whose origins drive control point N
+            std::string t = e.get("cpoint" + std::to_string(i));
+            if (t.empty()) continue;
+            auto found = sys.findByName(t);
+            if (!found.empty()) particles_.setControlPoint(h, i, found[0]->origin);
+        }
+    };
+    es.onInput("info_particle_system", "start", [start](EntitySystem& sys, Entity& e, const std::string&, Entity*, Entity*) { start(sys, e); return true; });
+    auto stopper = [this, handleOf](bool now) {
+        return [this, handleOf, now](EntitySystem&, Entity& e, const std::string&, Entity*, Entity*) {
+            ParticleManager::Handle h = handleOf(e);
+            if (h) { if (now) particles_.destroy(h); else particles_.stop(h); }
+            return true;
+        };
+    };
+    es.onInput("info_particle_system", "stop", stopper(false));
+    es.onInput("info_particle_system", "stopplayendcap", stopper(false));
+    es.onInput("info_particle_system", "destroyimmediately", stopper(true));
+    es.onInput("info_particle_system", "kill", [this, handleOf](EntitySystem&, Entity& e, const std::string&, Entity*, Entity*) {
+        if (ParticleManager::Handle h = handleOf(e)) particles_.stop(h);
+        return false;   // let the generic Kill remove the entity
+    });
+    for (Entity* e : es.findByClass("info_particle_system"))
+        if (e->getInt("start_active", 0) != 0 && !e->get("effect_name").empty()) start(es, *e);
 }
 
 } // namespace rf

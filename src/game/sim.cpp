@@ -4,6 +4,7 @@
 #include "game/game.h"
 #include "formats/bsp_extra.h"
 #include "core/log.h"
+#include "game/elements/elements.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -59,7 +60,7 @@ struct Sim::Button {
     bool cubeOnly = false, ballOnly = false;
 };
 
-Sim::Sim() = default;
+Sim::Sim() : elements_(std::make_unique<Elements>()) {}
 Sim::~Sim() = default;
 
 // ------------------------------------------------------------------ load
@@ -68,6 +69,7 @@ Xf Sim::entityXf(const Entity& e) const {
 }
 
 void Sim::unload() {
+    elements_->unload();
     movers_.clear(); trigs_.clear(); buttons_.clear(); objs_.clear(); ost_.clear();
     brushOut_.clear(); portals_.clear(); fizzOut_.clear(); modelToMover_.clear();
     ents.clear(); phys_.reset(); carried_ = -1; bsp_ = nullptr; game_ = nullptr; time_ = 0;
@@ -88,6 +90,7 @@ void Sim::load(const Bsp& bsp, const BspExtra* extra, Game& game) {
     spawnAll();
     RF_LOG("sim: %zu movers, %zu triggers, %zu buttons, %zu objects, %zu map portals", movers_.size(), trigs_.size(),
            buttons_.size(), objs_.size(), portals_.size());
+    elements_->load(*this);
     (void)extra;
 }
 
@@ -167,6 +170,12 @@ void Sim::spawnAll() {
             ost_[i].body = phys_->addBox(bx, o.halfExtents, kCubeMass);
             ost_[i].cubeType = e.getInt("cubetype", 0);
             ost_[i].baseSkin = o.skin;
+        } else if (c == "npc_portal_turret_floor") {   // AI lives in src/game/turrets; here: body, carry, fizzling
+            int i = addObj("models/npcs/turret/turret.mdl", true);
+            SimObject& o = objs_[i];
+            o.halfExtents = {12, 12, 30};
+            Xf bx = o.xf; bx.o = o.xf.o + o.xf.ax[2] * o.halfExtents.z;
+            ost_[i].body = phys_->addBox(bx, o.halfExtents, 30.f);
         } else if (c == "prop_floor_button" || c == "prop_under_floor_button" || c == "prop_floor_cube_button" || c == "prop_floor_ball_button") {
             int i = addObj(c == "prop_floor_button" ? "models/props/portal_button.mdl" : "", false);
             auto b = std::make_unique<Button>(); b->obj = i; b->floor = true;
@@ -285,6 +294,8 @@ void Sim::registerInputs() {
 // ------------------------------------------------------------------ helpers
 int Sim::objIndexByEntity(int id) const { for (size_t i = 0; i < objs_.size(); i++) if (objs_[i].entity == id) return (int)i; return -1; }
 int Sim::moverIndexByEntity(int id) const { for (size_t i = 0; i < movers_.size(); i++) if (movers_[i]->ent == id) return (int)i; return -1; }
+int Sim::objectBody(int id) const { int i = objIndexByEntity(id); return i >= 0 ? ost_[i].body : -1; }
+SimObject* Sim::objectByEntity(int id) { int i = objIndexByEntity(id); return i >= 0 ? &objs_[i] : nullptr; }
 const SimObject* Sim::findObject(const std::string& tn) const { for (auto& o : objs_) if (lower(o.targetname) == lower(tn)) return &o; return nullptr; }
 Mat4 Sim::brushModelTransform(int model) const {
     if (model > 0 && model < (int)modelToMover_.size() && modelToMover_[model] >= 0) return movers_[modelToMover_[model]]->current().toMat4();
@@ -404,6 +415,7 @@ Trace Sim::trace(Vec3 s, Vec3 e, Vec3 mins, Vec3 maxs, uint32_t mask, int ignore
             best.normal = {}; best.normal[axis] = sign; best.brush = -1000 - (int)i;
         }
     }
+    elements_->traceSolids(s, e, mins, maxs, mask, best);   // hard light bridges
     return best;
 }
 
@@ -531,6 +543,9 @@ void Sim::updateObjects(float dt) {
             Vec3 mn, mx; phys_->bounds(st.body, mn, mx);
             o.xf.o = c - Vec3{0, 0, kCubeHalf};
             o.mat = o.xf.toMat4();
+            if (o.classname == "npc_portal_turret_floor") {   // turrets keep their physics orientation (tipping)
+                o.xf = phys_->transform(st.body); o.xf.o = o.xf.o - o.xf.ax[2] * o.halfExtents.z; o.mat = o.xf.toMat4();
+            }
         }
         if (st.dissolveT >= 0) {
             st.dissolveT += dt;
@@ -644,12 +659,65 @@ void Sim::tick(float dt) {
     updateMovers(dt);
     pushPlayerByMovers();
     updateCarry(dt);
+    elements_->tick(dt);   // lasers, light bridges, funnels, faith plates (sets body velocities before the step)
     updatePhysics(dt);
     updateObjects(dt);
     updateButtons(dt);
     updateTriggers(dt);
     ents.update(dt);
     syncPortals();
+}
+
+// --- scripting hooks (VScript, src/script/vscript_game.cpp)
+bool Sim::scriptSetOrigin(int entity, Vec3 pos) {
+    int i = objIndexByEntity(entity);
+    if (i >= 0) {
+        objs_[i].xf.o = pos; objs_[i].mat = objs_[i].xf.toMat4();
+        if (ost_[i].body >= 0) { Xf x = objs_[i].xf; x.o = pos + x.ax[2] * kCubeHalf; phys_->setTransform(ost_[i].body, x); phys_->wake(ost_[i].body); }
+        return true;
+    }
+    int m = moverIndexByEntity(entity);
+    if (m >= 0) { movers_[m]->base.o = pos; return true; }
+    return false;
+}
+bool Sim::scriptSetAngles(int entity, Vec3 ang) {
+    int i = objIndexByEntity(entity);
+    if (i >= 0) {
+        objs_[i].xf = Xf::fromAngles(objs_[i].xf.o, ang); objs_[i].mat = objs_[i].xf.toMat4();
+        if (ost_[i].body >= 0) { Xf x = objs_[i].xf; x.o = objs_[i].xf.o + x.ax[2] * kCubeHalf; phys_->setTransform(ost_[i].body, x); }
+        return true;
+    }
+    int m = moverIndexByEntity(entity);
+    if (m >= 0) { movers_[m]->base = Xf::fromAngles(movers_[m]->base.o, ang); return true; }
+    return false;
+}
+bool Sim::scriptSetVelocity(int entity, Vec3 vel) {
+    int i = objIndexByEntity(entity);
+    if (i < 0 || ost_[i].body < 0) return false;
+    phys_->setVelocity(ost_[i].body, vel, {}); phys_->wake(ost_[i].body);
+    return true;
+}
+bool Sim::scriptGetVelocity(int entity, Vec3& vel) const {
+    int i = objIndexByEntity(entity);
+    if (i < 0 || ost_[i].body < 0) return false;
+    vel = phys_->velocity(ost_[i].body);
+    return true;
+}
+bool Sim::scriptAddObject(int entity) {
+    Entity* e = ents.byId(entity);
+    if (!e || objIndexByEntity(entity) >= 0) return false;
+    SimObject o; o.entity = e->id; o.classname = e->classname; o.targetname = e->targetname;
+    o.model = lower(e->get("model"));
+    o.xf = Xf::fromAngles(e->origin, e->angles); o.mat = o.xf.toMat4();
+    o.skin = e->getInt("skin", 0);
+    objs_.push_back(o); ost_.push_back(ObjState{});
+    return true;
+}
+bool Sim::scriptSetModel(int entity, const std::string& model) {
+    int i = objIndexByEntity(entity);
+    if (i < 0) return false;
+    objs_[i].model = lower(model);
+    return true;
 }
 
 } // namespace rf

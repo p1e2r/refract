@@ -8,13 +8,18 @@
 #include "render/post.h"
 #include "render/sky.h"
 #include "render/lights.h"
+#include "render/particles.h"
 #include "formats/bsp_extra.h"
 #include "formats/bsp_tree.h"
 #include "game/collision.h"
 #include "game/sim.h"
+#include "audio/audio.h"
+#include <memory>
 #include <string>
 
 namespace rf {
+
+class ScriptSystem;   // script/vscript.h
 
 struct Settings {
     float fov = 90.f;              // horizontal at 4:3, Source-style
@@ -25,6 +30,9 @@ struct Settings {
     int maxTexDim = 1024;
     float exposure = 1.0f;
     bool bloom = true;
+    int subtitles = 0;             // closed captions: 0 off, 1 dialog only, 2 all captions (incl. <sfx>)
+    float masterVolume = 1.f, musicVolume = 1.f, voiceVolume = 1.f, effectsVolume = 1.f;   // 0..1
+    void applyAudio(Audio* a) const;   // push the volume settings to the audio system
     void load(const std::string& path);
     void save(const std::string& path) const;
 };
@@ -82,7 +90,11 @@ public:
     const Bsp& bsp() const { return bsp_; }
     const Collision& collision() const { return col_; }
     Sim& sim() { return sim_; }
+    Vfs& vfs() { return vfs_; }
+    ScriptSystem* scripts() { return scripts_.get(); }   // VScript VM for the loaded map (may be null)
     const WorldRenderer& world() const { return world_; }
+    ParticleManager& particles() { return particles_; }   // spawn/stop .pcf effects (src/render/particles.h)
+    Audio* audio() { return audio_.get(); }               // sound system (src/audio/audio.h); created in initRender
 
 private:
     void move(const Input& in, float dt);
@@ -107,10 +119,13 @@ private:
     ModelRenderer models_;
     PostFX post_;
     SkyRenderer sky_;
+    ParticleManager particles_;
+    void registerParticleEntities();   // info_particle_system spawn + inputs (game.cpp)
     std::vector<DynLight> dynLights_;
     float lastRenderTime_ = 0;
     void renderScene(int w, int h);
     OverlayRenderer overlays_;
+    BeamRenderer beams_;            // lasers, light bridges, funnels (sim_.elements())
     BspExtra extra_;
     BspTree tree_;
     std::vector<ModelInstance> staticProps_;
@@ -124,6 +139,8 @@ private:
     Vec3 sampleLight(Vec3 p) const;   // linear light below/around a point (from world faces)
     Collision col_;
     Sim sim_;
+    std::shared_ptr<ScriptSystem> scripts_;
+    std::unique_ptr<Audio> audio_;
     bool lastUse_ = false;
     Mat4 proj_;
     rhi::Shader* portalProg_ = nullptr;

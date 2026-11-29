@@ -25,6 +25,7 @@
 namespace rf {
 
 class Game;
+class Elements;   // game/elements/elements.h (lasers, light bridges, funnels, faith plates)
 struct BspExtra;
 
 struct SimBrushModel {
@@ -108,6 +109,9 @@ public:
     EntitySystem ents;
     Physics* physics() { return phys_.get(); }
     const SimObject* findObject(const std::string& targetname) const;
+    // Physics body handle (-1 none) / mutable object by entity id (gels + turrets: src/game/paint, src/game/turrets).
+    int objectBody(int entity) const;
+    SimObject* objectByEntity(int entity);
     // Brush mover state by targetname: position 0 (closed) .. 1 (open); returns false if not found.
     bool moverPosition(const std::string& targetname, float& pos) const;
     // Teleport / launch an object (by targetname) - for scripts.
@@ -116,6 +120,14 @@ public:
     // Send an input like a map output would (target may be a name, wildcard or !player).
     void input(const std::string& target, const std::string& in, const std::string& param, float delay = 0);
     int playerEntity() const { return playerEnt_; }
+    Elements& elements() { return *elements_; }   // Portal 2 test elements (owned)
+    // --- scripting hooks (VScript, src/script): by entity id; false if the entity has no object/mover
+    bool scriptSetOrigin(int entity, Vec3 pos);
+    bool scriptSetAngles(int entity, Vec3 ang);
+    bool scriptSetVelocity(int entity, Vec3 vel);
+    bool scriptGetVelocity(int entity, Vec3& vel) const;
+    bool scriptAddObject(int entity);                          // CreateProp: show a runtime prop (model from "model")
+    bool scriptSetModel(int entity, const std::string& model);
 
     struct Mover;
     struct Trig;
@@ -164,6 +176,8 @@ private:
     Xf carryRel_;                 // carried object's rotation relative to the player's yaw frame
     float time_ = 0;
     bool portalGunPickup_ = false;
+    std::unique_ptr<Elements> elements_;
+    friend class Elements;
 };
 
 } // namespace rf
