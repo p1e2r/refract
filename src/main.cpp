@@ -45,6 +45,7 @@ struct App {
     std::string status;
     char filter[64] = "";
     int selected = -1;
+    bool consoleOpen = false; char consoleBuf[256] = ""; std::vector<std::string> consoleLog;
     // autotest
     std::vector<std::string> script; size_t scriptPos = 0; int waitFrames = 0; int holdFwd = 0;
     bool headlessExit = false;
@@ -258,6 +259,61 @@ void pauseUI() {
     ImGui::End();
 }
 
+// ---------------------------------------------------------------- developer console
+// Accepts Source-style commands so positions can be matched against the real game:
+//   setpos x y z / setpos_exact x y z / setang p y [r] / map <name> / noclip / save <n> / load <n> / god-less basics
+bool loadSave(const std::string& name);
+void quickSave(const std::string& name);
+void requestMap(const std::string& name);
+void consoleExec(const std::string& line) {
+    A.consoleLog.push_back("] " + line);
+    size_t st = 0;
+    while (st <= line.size()) {
+        size_t e = line.find(';', st); if (e == std::string::npos) e = line.size();
+        std::istringstream ss(line.substr(st, e - st)); st = e + 1;
+        std::string c; if (!(ss >> c)) continue;
+        for (auto& ch : c) ch = (char)std::tolower((unsigned char)ch);
+        if (c == "setpos" || c == "setpos_exact") {
+            Vec3 p; if (ss >> p.x >> p.y >> p.z) {
+                // Source: setpos takes the eye position, setpos_exact the player origin (feet)
+                A.game->origin = c == "setpos" ? p - Vec3{0, 0, A.game->ducked ? 28.f : 64.f} : p;
+                A.game->velocity = {};
+            }
+        } else if (c == "setang" || c == "setang_exact") { float pch, yw; if (ss >> pch >> yw) { A.game->pitch = pch; A.game->yaw = yw; } }
+        else if (c == "map") { std::string m; if (ss >> m) requestMap(m); }
+        else if (c == "noclip") A.game->noclip = !A.game->noclip;
+        else if (c == "save") { std::string n = "quick"; ss >> n; quickSave(n); }
+        else if (c == "load") { std::string n = "quick"; ss >> n; loadSave(n); }
+        else if (c == "getpos") {
+            Vec3 o = A.game->eye(); char b[160];
+            std::snprintf(b, sizeof b, "setpos %.6f %.6f %.6f;setang %.6f %.6f 0", o.x, o.y, o.z, A.game->pitch, A.game->yaw);
+            A.consoleLog.push_back(b);
+        } else A.consoleLog.push_back("Unknown command: " + c);
+    }
+    if (A.consoleLog.size() > 200) A.consoleLog.erase(A.consoleLog.begin(), A.consoleLog.begin() + 50);
+}
+
+void consoleUI() {
+    if (!A.consoleOpen) return;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos({vp->Pos.x + 20, vp->Pos.y + 20});
+    ImGui::SetNextWindowSize({vp->Size.x * 0.6f, vp->Size.y * 0.45f}, ImGuiCond_Once);
+    ImGui::Begin("Console", &A.consoleOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::BeginChild("log", {0, -32}, ImGuiChildFlags_Borders);
+    for (auto& l : A.consoleLog) ImGui::TextUnformatted(l.c_str());
+    if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
+    ImGui::EndChild();
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    if (ImGui::InputText("##cmd", A.consoleBuf, sizeof A.consoleBuf, ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (A.consoleBuf[0]) consoleExec(A.consoleBuf);
+        A.consoleBuf[0] = 0;
+        ImGui::SetKeyboardFocusHere(-1);
+    }
+    ImGui::End();
+    if (!A.consoleOpen && A.screen == Screen::Playing) SDL_SetWindowRelativeMouseMode(A.win, true);
+}
+
 void hudUI() {
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -303,6 +359,7 @@ void runScript(Input& in) {
         if (cmd == "print") { Vec3 o = A.game->origin; RF_LOG("STATE map %s pos %.1f %.1f %.1f yaw %.1f pitch %.1f teleports %d blue %d orange %d",
             A.game->mapName.c_str(), o.x, o.y, o.z, A.game->yaw, A.game->pitch, A.game->teleports, A.game->portals[0].placed, A.game->portals[1].placed); continue; }
         if (cmd == "menu") { enterMenu(); return; }
+        if (cmd == "con") { std::string rest; std::getline(ss, rest); consoleExec(rest.substr(rest.find_first_not_of(' ') == std::string::npos ? 0 : rest.find_first_not_of(' '))); continue; }
         if (cmd == "save") { std::string n; ss >> n; quickSave(n); continue; }
         if (cmd == "load") { std::string n; ss >> n; if (!loadSave(n)) RF_LOG("script: load %s failed", n.c_str()); return; }
         if (cmd == "quit") { A.running = false; return; }
@@ -433,7 +490,11 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&e)) {
             ImGui_ImplSDL3_ProcessEvent(&e);
             if (e.type == SDL_EVENT_QUIT) A.running = false;
-            if (A.screen == Screen::Playing) {
+            if (A.screen == Screen::Playing && A.consoleOpen) {
+                if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (e.key.key == SDLK_GRAVE || e.key.key == SDLK_ESCAPE)) {
+                    A.consoleOpen = false; SDL_SetWindowRelativeMouseMode(A.win, true);
+                }
+            } else if (A.screen == Screen::Playing) {
                 if (e.type == SDL_EVENT_MOUSE_MOTION) { mdx += e.motion.xrel; mdy += e.motion.yrel; }
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) { if (e.button.button == SDL_BUTTON_LEFT) clickBlue = true; if (e.button.button == SDL_BUTTON_RIGHT) clickOrange = true; }
                 if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
@@ -441,6 +502,14 @@ int main(int argc, char** argv) {
                     if (e.key.key == SDLK_F1) A.game->noclip = !A.game->noclip;
                     if (e.key.key == SDLK_F2) A.debugOverlay = !A.debugOverlay;
                     if (e.key.key == SDLK_F6) quickSave("quick");
+                    if (e.key.key == SDLK_GRAVE) { A.consoleOpen = !A.consoleOpen; SDL_SetWindowRelativeMouseMode(A.win, !A.consoleOpen); }
+                    if (e.key.key == SDLK_F3) {
+                        // copy a command that puts the real game's camera at exactly this spot (for 1:1 comparisons)
+                        Vec3 o = A.game->eye(); char b[160];
+                        std::snprintf(b, sizeof b, "setpos %.6f %.6f %.6f;setang %.6f %.6f 0", o.x, o.y, o.z, A.game->pitch, A.game->yaw);
+                        SDL_SetClipboardText(b);
+                        A.game->lastMessage = "Position copied for the game console"; A.game->messageTime = 1.5f;
+                    }
                     if (e.key.key == SDLK_F9) loadSave("quick");
                 }
             } else if (A.screen == Screen::Paused && e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) {
@@ -453,6 +522,9 @@ int main(int argc, char** argv) {
 
         if (A.screen == Screen::Playing) {
             const bool* k = SDL_GetKeyboardState(nullptr);
+            if (A.consoleOpen) k = nullptr;
+            static const bool none[SDL_SCANCODE_COUNT] = {};
+            if (!k) k = none;
             held.fwd = k[SDL_SCANCODE_W]; held.back = k[SDL_SCANCODE_S]; held.left = k[SDL_SCANCODE_A]; held.right = k[SDL_SCANCODE_D];
             held.jump = k[SDL_SCANCODE_SPACE]; held.duck = k[SDL_SCANCODE_LCTRL] || k[SDL_SCANCODE_RCTRL]; held.use = k[SDL_SCANCODE_E];
             if (!A.script.empty()) { acc = dt; }   // scripted: exactly one tick per frame, deterministic
@@ -516,7 +588,7 @@ int main(int argc, char** argv) {
                 default: break;
             }
         }
-        else { hudUI(); if (A.screen == Screen::Paused) pauseUI(); }
+        else { hudUI(); consoleUI(); if (A.screen == Screen::Paused) pauseUI(); }
         if (!A.pendingMap.empty()) loadingUI();
         ImGui::Render();
         A.dev->imguiRender(ImGui::GetDrawData());

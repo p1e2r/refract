@@ -27,7 +27,10 @@ Import notes:
 | E | Use (M3) |
 | Esc | Menu |
 | F1 | Toggle noclip |
-| F2 | Debug overlay (no console) |
+| F2 | Debug overlay |
+| F3 | Copy `setpos …;setang …` for the real game's console (for side-by-side comparisons) |
+| F6 / F9 | Quick save / quick load |
+| ` (backtick) | Console: `setpos`, `setpos_exact`, `setang`, `getpos`, `map`, `noclip`, `save`, `load` |
 
 ## Building
 
