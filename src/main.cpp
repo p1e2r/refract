@@ -79,6 +79,7 @@ void applyWindowSettings() {
 }
 
 bool startMap(const std::string& name) {
+    setActivity("loading map %s", name.c_str());
     std::string err;
     if (!A.game->loadMap(name, err)) { A.status = "Failed to load " + name + ": " + err; RF_LOG("%s", A.status.c_str()); return false; }
     A.screen = Screen::Playing;
@@ -442,6 +443,7 @@ int main(int argc, char** argv) {
         std::string lp = pref() + "refract.log";
         if (std::FILE* f = std::fopen(lp.c_str(), "w")) rf::logFile() = f;
         RF_LOG("Refract %s | log: %s", "0.1", lp.c_str());
+        rf::installCrashHandler();
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) { RF_LOG("SDL_Init: %s", SDL_GetError()); return 1; }
     const SDL_WindowFlags baseFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;

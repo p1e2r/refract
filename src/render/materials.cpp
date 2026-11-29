@@ -52,6 +52,7 @@ rhi::Texture* MaterialSystem::loadTexture(const std::string& nameIn, GpuTexture*
     auto it = texs_.find(name);
     if (it != texs_.end()) { if (info) *info = it->second; return it->second.id; }
     GpuTexture t; t.id = missing_; t.w = t.h = 512;
+    setActivity("loading texture %s", name.c_str());
     auto data = vfs_.read("materials/" + name + ".vtf");
     if (data) {
         bool s3tc = rhi::dev().supportsBC();

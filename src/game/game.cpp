@@ -54,6 +54,7 @@ bool Game::loadMap(const std::string& name, std::string& err) {
         auto now = std::chrono::steady_clock::now();
         timing += std::string(" ") + what + "=" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now - tl).count()) + "ms";
         tl = now;
+        setActivity("loading %s: after %s", name.c_str(), what);
     };
     unload();
     auto data = vfs_.read("maps/" + name + ".bsp");
@@ -325,6 +326,7 @@ void Game::checkTeleport(Vec3 prevCenter) {
 }
 
 void Game::tick(const Input& in, float dt) {
+    setActivity("playing %s", mapName.c_str());
     if (!loaded_) return;
     time_ += dt;
     float sens = settings ? settings->sensitivity : 2.5f;
