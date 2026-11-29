@@ -452,12 +452,15 @@ def build_map():
     for mn, mx in boxes:
         b.box_brush(mn, mx)
     models = [((-16, -16, -16), (X + 16, Y + 16, Z + 16), (0, 0, 0), 0, 0, n_world),
-              ((352, 480, 0), (416, 544, 192), (0, 0, 0), 0, n_world, n_all - n_world)]
+              ((352, 480, 0), (416, 544, 192), (0, 0, 0), 0, n_world, n_all - n_world),
+              ((896, 32, 0), (992, 128, 128), (0, 0, 0), 0, n_all, 0)]   # model 2: changelevel trigger volume (no faces)
     ents = ('{\n"classname" "worldspawn"\n"skyname" "sky_test"\n}\n'
             '{\n"classname" "info_player_start"\n"origin" "512 384 0"\n"angles" "0 90 0"\n}\n'
             '{\n"classname" "light"\n"origin" "512 384 320"\n"_light" "255 240 220 500"\n}\n'
             '{\n"classname" "prop_weighted_cube"\n"origin" "832 592 144"\n"angles" "0 0 0"\n}\n'
-            '{\n"classname" "func_brush"\n"model" "*1"\n"origin" "0 0 0"\n}\n')
+            '{\n"classname" "func_brush"\n"model" "*1"\n"origin" "0 0 0"\n}\n'
+            '{\n"classname" "trigger_changelevel"\n"model" "*2"\n"map" "rf_test_loose"\n"landmark" "rf_lm"\n}\n'
+            '{\n"classname" "info_landmark"\n"targetname" "rf_lm"\n"origin" "512 384 0"\n}\n')
     return b, models, ents.encode() + b"\0"
 
 

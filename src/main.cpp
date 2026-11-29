@@ -261,8 +261,8 @@ void runScript(Input& in) {
         if (cmd == "prop") { std::string m; Vec3 o, a; ss >> m >> o.x >> o.y >> o.z >> a.x >> a.y >> a.z; A.game->addDebugProp(m, o, a); continue; }
         if (cmd == "shoot") { std::string w; ss >> w; if (w == "blue") in.fireBlue = true; else in.fireOrange = true; return; }
         if (cmd == "shot") { std::string f; ss >> f; saveScreenshot(f); return; }   // captures the frame rendered next
-        if (cmd == "print") { Vec3 o = A.game->origin; RF_LOG("STATE pos %.1f %.1f %.1f yaw %.1f pitch %.1f teleports %d blue %d orange %d",
-            o.x, o.y, o.z, A.game->yaw, A.game->pitch, A.game->teleports, A.game->portals[0].placed, A.game->portals[1].placed); continue; }
+        if (cmd == "print") { Vec3 o = A.game->origin; RF_LOG("STATE map %s pos %.1f %.1f %.1f yaw %.1f pitch %.1f teleports %d blue %d orange %d",
+            A.game->mapName.c_str(), o.x, o.y, o.z, A.game->yaw, A.game->pitch, A.game->teleports, A.game->portals[0].placed, A.game->portals[1].placed); continue; }
         if (cmd == "menu") { enterMenu(); return; }
         if (cmd == "quit") { A.running = false; return; }
     }
@@ -423,6 +423,17 @@ int main(int argc, char** argv) {
                 acc -= dt;
             }
             if (!first) { mdx = mdy = 0; clickBlue = clickOrange = false; }
+            if (!A.game->pendingLevel.empty()) {
+                // level transition: keep view + velocity, re-place relative to the shared landmark
+                std::string from = A.game->mapName, to = A.game->pendingLevel, lm = A.game->pendingLandmark;
+                Vec3 off = A.game->landmarkOffset, vel = A.game->velocity;
+                float p = A.game->pitch, y = A.game->yaw;
+                if (startMap(to)) {
+                    A.game->applyLandmark(lm, off);
+                    A.game->velocity = vel; A.game->pitch = p; A.game->yaw = y;
+                    if (A.menuReady) A.menu.onLevelChange(from, to);
+                } else A.game->pendingLevel.clear();
+            }
         } else if (A.screen == Screen::Menu && A.menuBgLoaded) {
             // slow drift of the background camera
             Input in; in.mouseDX = -(1.5f * frame) / (0.022f * std::max(0.1f, A.settings.sensitivity));

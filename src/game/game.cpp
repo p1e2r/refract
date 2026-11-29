@@ -94,6 +94,8 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     portals[0] = {}; portals[1] = {};
     portals[0].color = {0.25f, 0.6f, 1.f};
     portals[1].color = {1.f, 0.55f, 0.1f};
+    buildChangeLevels();
+    pendingLevel.clear(); pendingLandmark.clear();
     loaded_ = true;
     return true;
 }
@@ -316,6 +318,7 @@ void Game::tick(const Input& in, float dt) {
     Vec3 prevC = origin + (hullMins() + hullMaxs()) * 0.5f;
     move(in, dt);
     if (!noclip) checkTeleport(prevC);
+    if (!noclip && pendingLevel.empty()) checkChangeLevels();
 
     Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
     if (in.fireBlue) firePortal(0, eye(), f);
@@ -652,6 +655,56 @@ void Game::buildStaticProps() {
         ok++;
     }
     RF_LOG("static props: %d / %zu drawn (%zu models)", ok, sp.props.size(), sp.models.size());
+}
+
+} // namespace rf
+
+namespace rf {
+
+void Game::buildChangeLevels() {
+    changeLevels_.clear();
+    for (auto& e : bsp_.entities) {
+        if (e.get("classname") != "trigger_changelevel") continue;
+        std::string mdl = e.get("model");
+        if (mdl.size() < 2 || mdl[0] != '*') continue;
+        int mi = std::atoi(mdl.c_str() + 1);
+        if (mi <= 0 || mi >= (int)bsp_.models.size()) continue;
+        Vec3 o = e.vec("origin");
+        ChangeLevelTrigger t;
+        t.mins = bsp_.models[mi].mins + o; t.maxs = bsp_.models[mi].maxs + o;
+        t.map = e.get("map"); t.landmark = e.get("landmark");
+        // spawnflag 2 = "disable touch" (only fires via input)
+        t.enabled = !(std::atoi(e.get("spawnflags", "0").c_str()) & 2) && e.get("startdisabled", "0") == "0";
+        if (!t.map.empty()) changeLevels_.push_back(t);
+    }
+    if (!changeLevels_.empty()) RF_LOG("changelevel triggers: %zu", changeLevels_.size());
+}
+
+void Game::checkChangeLevels() {
+    Vec3 mn = origin + hullMins(), mx = origin + hullMaxs();
+    for (auto& t : changeLevels_) {
+        if (!t.enabled) continue;
+        bool inside = !(mx.x < t.mins.x || mn.x > t.maxs.x || mx.y < t.mins.y || mn.y > t.maxs.y || mx.z < t.mins.z || mn.z > t.maxs.z);
+        if (!inside) { t.armed = true; continue; }
+        if (!t.armed) continue;   // spawned/arrived inside it: must leave first (no ping-pong between maps)
+        pendingLevel = t.map;
+        pendingLandmark = t.landmark;
+        landmarkOffset = {};
+        for (auto& e : bsp_.entities)
+            if (e.get("classname") == "info_landmark" && e.get("targetname") == t.landmark) { landmarkOffset = origin - e.vec("origin"); break; }
+        RF_LOG("changelevel -> %s (landmark %s)", t.map.c_str(), t.landmark.c_str());
+        return;
+    }
+}
+
+void Game::applyLandmark(const std::string& landmark, Vec3 offset) {
+    if (landmark.empty()) return;
+    for (auto& e : bsp_.entities)
+        if (e.get("classname") == "info_landmark" && e.get("targetname") == landmark) {
+            origin = e.vec("origin") + offset;
+            for (int i = 0; i < 32 && traceHull(origin, origin).startSolid; i++) origin.z += 2;
+            return;
+        }
 }
 
 } // namespace rf

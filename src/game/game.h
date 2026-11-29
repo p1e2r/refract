@@ -62,6 +62,12 @@ public:
     Portal portals[2];
     int teleports = 0;
 
+    // Level transitions (trigger_changelevel). When set, the app loads `pendingLevel` and calls
+    // applyLandmark() so the player keeps their position relative to the shared info_landmark.
+    std::string pendingLevel, pendingLandmark;
+    Vec3 landmarkOffset;
+    void applyLandmark(const std::string& landmark, Vec3 offset);
+
     Vec3 eye() const { return origin + Vec3{0, 0, ducked ? 28.f : 64.f}; }
     Vec3 hullMins() const { return {-16, -16, 0}; }
     Vec3 hullMaxs() const { return {16, 16, ducked ? 36.f : 72.f}; }
@@ -100,6 +106,10 @@ private:
     BspExtra extra_;
     BspTree tree_;
     std::vector<ModelInstance> staticProps_;
+    struct ChangeLevelTrigger { Vec3 mins, maxs; std::string map, landmark; bool enabled = true; bool armed = false; };
+    std::vector<ChangeLevelTrigger> changeLevels_;
+    void buildChangeLevels();
+    void checkChangeLevels();
     void buildStaticProps();
     Vec3 sampleLight(Vec3 p) const;   // linear light below/around a point (from world faces)
     Collision col_;
