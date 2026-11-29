@@ -643,12 +643,6 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     rs_.depthWrite = true; rs_.blend = rhi::Blend::Off;
 }
 
-// Model instances for the Sim's live objects (cubes, buttons, doors...), refreshed every frame.
-void Game::refreshSimInstances() {
-    simInstances_.clear();
-    for (const SimObject& o : sim_.objects()) {
-        if (!o.visible || o.model.empty()) continue;
-        GpuModel* g = models_.get(vfs_, ms_, o.model);
 // Which model sequence an object plays and at what cycle (0..1). Doors and buttons: "open"/"close" and "down"/"up"
 // (falling back to a sequence whose label contains the word; a model with only one of the pair plays it reversed),
 // driven by SimObject::open so the animation matches collision. Everything else: SimObject::sequence by label or
@@ -689,18 +683,24 @@ static SimSeqChoice chooseSimSequence(const GpuModel& g, const SimObject& o) {
     return c;
 }
 
+// Model instances for the Sim's live objects (cubes, buttons, doors...), refreshed every frame.
+void Game::refreshSimInstances() {
+    simInstances_.clear();
+    for (const SimObject& o : sim_.objects()) {
+        if (!o.visible || o.model.empty()) continue;
+        GpuModel* g = models_.get(vfs_, ms_, o.model);
         if (!g->ok) continue;
         ModelInstance mi;
         mi.model = g; mi.xform = o.mat; mi.skin = o.skin;
         mi.center = o.xf.o; mi.radius = length(g->maxs - g->mins);
         mi.ambient = sampleLight(o.xf.o + Vec3{0, 0, 8});
         mi.tint = Vec3{1, 1, 1} * o.fade;
-        simInstances_.push_back(mi);
-    }
-}
         mi.body = o.body;
         for (auto& bg : o.bodyGroups) mi.body = g->withBodygroup(mi.body, bg.first, bg.second);
         if (g->skinnable) { SimSeqChoice c = chooseSimSequence(*g, o); poseInstance(mi, c.seq, c.cycle); }
+        simInstances_.push_back(mi);
+    }
+}
 
 void Game::render(int w, int h) {
     refreshSimInstances();
@@ -778,12 +778,6 @@ void Game::addDebugProp(const std::string& model, Vec3 o, Vec3 a, const std::str
     if (!g->ok) return;
     ModelInstance mi; mi.model = g; mi.xform = sourceTransform(o, a); mi.ambient = sampleLight(o + Vec3{0, 0, 4});
     mi.center = o; mi.radius = length(g->maxs - g->mins);
-    staticProps_.push_back(mi);
-}
-
-void Game::buildStaticProps() {
-    staticProps_.clear();
-    const auto& sp = extra_.staticProps;
     mi.body = body; mi.skin = skin;
     if (g->skinnable) {
         int s = seq.empty() ? 0 : g->findSequence(seq);
@@ -791,6 +785,12 @@ void Game::buildStaticProps() {
         float pp[8] = {poseParam, poseParam, poseParam, poseParam, poseParam, poseParam, poseParam, poseParam};
         poseInstance(mi, s, cycle, pp);
     }
+    staticProps_.push_back(mi);
+}
+
+void Game::buildStaticProps() {
+    staticProps_.clear();
+    const auto& sp = extra_.staticProps;
     int ok = 0;
     for (const StaticProp& p : sp.props) {
         if (p.model < 0 || p.model >= (int)sp.models.size()) continue;
