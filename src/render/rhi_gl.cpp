@@ -160,8 +160,9 @@ Texture* GLDevice::createTexture(const TextureDesc& d, const void* const* data, 
         else glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, p);
     }
     bool hasMips = d.mips > 1 || d.genMips;
-    if (!d.renderTarget) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels - 1);
-    if (d.genMips && !cf) { glGenerateMipmap(GL_TEXTURE_2D); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000); }
+    // generate before clamping MAX_LEVEL (glGenerateMipmap only fills levels up to MAX_LEVEL)
+    if (d.genMips && !cf) glGenerateMipmap(GL_TEXTURE_2D);
+    else if (!d.renderTarget) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels - 1);
     applySampler(GL_TEXTURE_2D, d.sampler, hasMips);
     return t;
 }
