@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 #include "game/game.h"
-#include "render/gl.h"
+#include "render/rhi.h"
 #include "core/log.h"
 #include <cmath>
 #include <fstream>
@@ -415,49 +415,21 @@ bool Game::firePortal(int which, Vec3 start, Vec3 dir) {
 }
 
 // ---------------------------------------------------------------- rendering
-static const char* kPortalVS = R"(
-layout(location=0) in vec3 aPos; layout(location=1) in vec2 aE;
-uniform mat4 uVP; out vec2 vE; out vec3 vW;
-void main(){ vE=aE; vW=aPos; gl_Position=uVP*vec4(aPos,1.0); }
-)";
-static const char* kPortalFS = R"(
-in vec2 vE; in vec3 vW; uniform vec4 uColor; uniform vec4 uClip; uniform int uRim; uniform float uTime;
-out vec4 frag;
-void main(){
-  if (dot(uClip.xyz, vW) < uClip.w) discard;
-  if (uRim == 0) { frag = vec4(pow(uColor.rgb, vec3(2.2)), uColor.a); return; }
-  float r = length(vE);
-  float ang = atan(vE.y, vE.x);
-  float edge = smoothstep(0.80, 0.97, r) * (1.0 - smoothstep(0.995, 1.06, r));
-  float swirl = 0.75 + 0.25 * sin(ang * 6.0 + uTime * 4.0 + r * 10.0);
-  float glow = edge * swirl + 0.35 * smoothstep(0.6, 1.0, r) * (1.0 - smoothstep(1.0, 1.06, r));
-  if (glow < 0.01) discard;
-  frag = vec4(pow(uColor.rgb, vec3(2.2)) * (0.8 + glow * 2.2), clamp(glow, 0.0, 1.0) * uColor.a);
-}
-)";
-static const char* kFsVS = R"(
-const vec2 P[3] = vec2[3](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
-uniform float uZ;
-void main(){ gl_Position = vec4(P[gl_VertexID], uZ, 1.0); }
-)";
-static const char* kFsFS = R"(
-uniform vec4 uColor; out vec4 frag; void main(){ frag = vec4(pow(uColor.rgb, vec3(2.2)), uColor.a); }
-)";
+// All drawing goes through the RHI (Vulkan or GL). rs_ mirrors GL-style global state so the
+// recursive stencil portal algorithm reads the same as a classic GL implementation.
+using rhi::Compare; using rhi::StencilOp;
 
 void Game::initRender() {
     world_.initShaders();
     models_.init();
     overlays_.init();
     sky_.init();
-    portalProg_ = compileProgram(kPortalVS, kPortalFS, "portal");
-    fsProg_ = compileProgram(kFsVS, kFsFS, "fullscreen");
-    glGenVertexArrays(1, &portalVao_); glBindVertexArray(portalVao_);
-    glGenBuffers(1, &portalVbo_); glBindBuffer(GL_ARRAY_BUFFER, portalVbo_);
-    glBufferData(GL_ARRAY_BUFFER, 4096 * 5 * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
-    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 20, (void*)0);
-    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 20, (void*)12);
-    glGenVertexArrays(1, &fsVao_);
-    glBindVertexArray(0);
+    rhi::VertexLayout L; L.stride = 20; L.count = 2;
+    L.attrs[0] = {0, rhi::AttrFmt::F3, 0};
+    L.attrs[1] = {1, rhi::AttrFmt::F2, 12};
+    static const char* const none[8] = {};
+    portalProg_ = rhi::dev().createShader("portal", "portal", L, none);
+    fsProg_ = rhi::dev().createShader("fill", "fill", rhi::VertexLayout{}, none);
 }
 
 void Game::drawPortalMesh(int which, const Mat4& vp, Vec4 clip, bool tube, float r, float g, float b, float a, bool rim) {
@@ -484,39 +456,36 @@ void Game::drawPortalMesh(int which, const Mat4& vp, Vec4 clip, bool tube, float
             push(bc, 0, 0); push(q1, f1.x, f1.y); push(q0, f0.x, f0.y);
         }
     }
-    glUseProgram(portalProg_);
-    glUniformMatrix4fv(glGetUniformLocation(portalProg_, "uVP"), 1, GL_FALSE, vp.m);
-    glUniform4f(glGetUniformLocation(portalProg_, "uColor"), r, g, b, a);
-    glUniform4f(glGetUniformLocation(portalProg_, "uClip"), clip.x, clip.y, clip.z, clip.w);
-    glUniform1i(glGetUniformLocation(portalProg_, "uRim"), rim ? 1 : 0);
-    glUniform1f(glGetUniformLocation(portalProg_, "uTime"), time_);
-    glBindVertexArray(portalVao_);
-    glBindBuffer(GL_ARRAY_BUFFER, portalVbo_);
-    glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 5));
-    glBindVertexArray(0);
+    auto& D = rhi::dev();
+    D.setShader(portalProg_);
+    rhi::PassUniforms pu = makePassUniforms(vp, clip, Vec3{}, 1.f, nullptr);
+    D.setUniforms(0, &pu, sizeof pu);
+    float u[8] = {r, g, b, a, rim ? 1.f : 0.f, time_, 0, 0};
+    D.setUniforms(1, u, sizeof u);
+    D.setState(rs_);
+    D.drawTransient(v.data(), v.size() * sizeof(float), (int)(v.size() / 5));
 }
 
 void Game::fullscreen(float r, float g, float b, float a, bool farDepth) {
-    glUseProgram(fsProg_);
-    glUniform4f(glGetUniformLocation(fsProg_, "uColor"), r, g, b, a);
-    glUniform1f(glGetUniformLocation(fsProg_, "uZ"), farDepth ? 0.99999f : -0.9999f);
-    glBindVertexArray(fsVao_);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
+    auto& D = rhi::dev();
+    D.setShader(fsProg_);
+    float u[8] = {r, g, b, a, farDepth ? 0.99999f : -0.9999f, 0, 0, 0};
+    D.setUniforms(1, u, sizeof u);
+    D.setState(rs_);
+    D.draw(0, 3);
 }
 
 // Renders the scene visible where stencil == level. fromPortal = portal index we're looking out of (-1 = main view).
 void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 clip, int level, int fromPortal) {
     const int maxDepth = settings ? std::clamp(settings->portalDepth, 1, 8) : 4;
-    glStencilFunc(GL_EQUAL, level, 0xFF);
-    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-    sky_.draw(proj_, f, l, u);
-    world_.draw(vp, eyeP, clip, false);
+    auto stencil = [&](int ref, StencilOp pass) { rs_.stencilFunc = Compare::Equal; rs_.stencilRef = (uint8_t)ref; rs_.stencilPass = pass; };
+    stencil(level, StencilOp::Keep);
+    sky_.draw(proj_, f, l, u, rs_);
+    world_.draw(vp, eyeP, clip, false, rs_);
     {
         float ex = 1.f;
-        models_.draw(staticProps_, vp, eyeP, clip, false, ms_, ex);
-        overlays_.draw(vp, clip, ex);
+        models_.draw(staticProps_, vp, eyeP, clip, false, ms_, ex, rs_);
+        overlays_.draw(vp, clip, ex, rs_);
     }
 
     bool both = portals[0].placed && portals[1].placed;
@@ -527,21 +496,19 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
         Vec3 d = eyeP - p.o;
         bool near = dot(d, p.f) < 16.f && std::pow(dot(d, p.l) / kPortalHW, 2.f) + std::pow(dot(d, p.u) / kPortalHH, 2.f) < 1.3f;
         // 1) mark portal pixels: stencil level -> level+1
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        glDepthMask(GL_FALSE);
-        glStencilFunc(GL_EQUAL, level, 0xFF);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
-        if (near) glDisable(GL_DEPTH_TEST);
+        rs_.colorWrite = false;
+        rs_.depthWrite = false;
+        stencil(level, StencilOp::Incr);
+        if (near) rs_.depthTest = false;
         drawPortalMesh(i, vp, clip, near, 1, 1, 1, 1, false);
-        glEnable(GL_DEPTH_TEST);
+        rs_.depthTest = true;
         // 2) clear depth inside
-        glStencilFunc(GL_EQUAL, level + 1, 0xFF);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-        glDepthMask(GL_TRUE);
-        glDepthFunc(GL_ALWAYS);
+        stencil(level + 1, StencilOp::Keep);
+        rs_.depthWrite = true;
+        rs_.depthFunc = Compare::Always;
         fullscreen(0, 0, 0, 0, true);
-        glDepthFunc(GL_LEQUAL);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        rs_.depthFunc = Compare::LEqual;
+        rs_.colorWrite = true;
         // 3) contents
         const Portal& o = portals[1 - i];
         if (level + 1 >= maxDepth) {
@@ -554,35 +521,33 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
             // the far-depth fullscreen pass left color untouched; clear color inside to fog/sky
             fullscreen(0.05f, 0.06f, 0.07f, 1, true);
             renderLevel(nvp, ne, nf, nl, nu, nclip, level + 1, 1 - i);
-            glStencilFunc(GL_EQUAL, level + 1, 0xFF);
+            stencil(level + 1, StencilOp::Keep);
         }
         // 4) restore: write portal plane depth and go back to level
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        glStencilFunc(GL_EQUAL, level + 1, 0xFF);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_DECR);
-        glDepthFunc(GL_ALWAYS);
+        rs_.colorWrite = false;
+        stencil(level + 1, StencilOp::Decr);
+        rs_.depthFunc = Compare::Always;
         if (near) fullscreen(0, 0, 0, 0, false);
         else drawPortalMesh(i, vp, clip, false, 1, 1, 1, 1, false);
-        glDepthFunc(GL_LEQUAL);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glStencilFunc(GL_EQUAL, level, 0xFF);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        rs_.depthFunc = Compare::LEqual;
+        rs_.colorWrite = true;
+        stencil(level, StencilOp::Keep);
     }
 
-    world_.draw(vp, eyeP, clip, true);
-    models_.draw(staticProps_, vp, eyeP, clip, true, ms_, 1.f);
+    world_.draw(vp, eyeP, clip, true, rs_);
+    models_.draw(staticProps_, vp, eyeP, clip, true, ms_, 1.f, rs_);
 
     // rims + closed portals (only one placed)
-    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
-    glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(-2, -2);
+    rs_.blend = rhi::Blend::Alpha; rs_.depthWrite = false;
+    rs_.depthBias = true; rs_.biasSlope = -2; rs_.biasConst = -2;
     for (int i = 0; i < 2; i++) {
         const Portal& p = portals[i];
         if (!p.placed || i == fromPortal) continue;
         if (!both) drawPortalMesh(i, vp, clip, false, p.color.x * 0.6f, p.color.y * 0.6f, p.color.z * 0.6f, 0.85f, false);
         drawPortalMesh(i, vp, clip, false, p.color.x, p.color.y, p.color.z, 1, true);
     }
-    glDisable(GL_POLYGON_OFFSET_FILL);
-    glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+    rs_.depthBias = false;
+    rs_.depthWrite = true; rs_.blend = rhi::Blend::Off;
 }
 
 void Game::render(int w, int h) {
@@ -595,14 +560,11 @@ void Game::render(int w, int h) {
 }
 
 void Game::renderScene(int w, int h) {
-    glViewport(0, 0, w, h);
-    glClearColor(0.05f, 0.06f, 0.07f, 1);
-    glClearStencil(0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    // the scene pass was begun (and cleared) by post_.beginScene
     if (!loaded_) return;
-    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_STENCIL_TEST);
+    rs_ = rhi::RenderState{};
+    rs_.depthTest = true; rs_.depthFunc = Compare::LEqual;
+    rs_.stencilTest = true;
     world_.exposure = 1.f;
 
     float aspect = (float)w / std::max(1, h);
@@ -614,7 +576,7 @@ void Game::renderScene(int w, int h) {
     Vec3 e = eye();
     Mat4 vp = proj_ * Mat4::view(e, f, l, u);
     renderLevel(vp, e, f, l, u, Vec4{0, 0, 0, -1e9f}, 0, -1);
-    glDisable(GL_STENCIL_TEST);
+    rs_.stencilTest = false;
 }
 
 } // namespace rf

@@ -10,7 +10,7 @@ namespace rf {
 
 struct GpuModel {
     bool ok = false;
-    unsigned vao = 0, vbo = 0, ibo = 0;
+    rhi::Buffer* vbo = nullptr; rhi::Buffer* ibo = nullptr;
     struct Part { int first, count, material; };
     std::vector<Part> parts;
     std::vector<std::vector<Material*>> skins;   // [skin][materialIndex]
@@ -34,9 +34,10 @@ public:
     GpuModel* get(Vfs& vfs, MaterialSystem& ms, const std::string& path);  // cached; never null (ok=false on failure)
     void clear();
     const std::vector<struct DynLight>* lights = nullptr;
-    void draw(const std::vector<ModelInstance>& list, const Mat4& vp, Vec3 eye, Vec4 clip, bool translucent, MaterialSystem& ms, float exposure);
+    void draw(const std::vector<ModelInstance>& list, const Mat4& vp, Vec3 eye, Vec4 clip, bool translucent, MaterialSystem& ms, float exposure,
+              const rhi::RenderState& base);
 private:
-    unsigned prog_ = 0;
+    rhi::Shader* prog_ = nullptr;
     std::unordered_map<std::string, std::unique_ptr<GpuModel>> cache_;
 };
 

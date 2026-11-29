@@ -1,53 +1,25 @@
 #include "render/models.h"
-#include "render/gl.h"
 #include "core/log.h"
 #include "render/lights.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace rf {
 
-static const char* kModelVS = R"(
-layout(location=0) in vec3 aPos; layout(location=1) in vec3 aN; layout(location=2) in vec2 aUV;
-uniform mat4 uVP; uniform mat4 uM;
-out vec3 vN; out vec2 vUV; out vec3 vW;
-void main(){
-  vec4 w = uM * vec4(aPos, 1.0);
-  vW = w.xyz; vN = normalize(mat3(uM) * aN); vUV = aUV;
-  gl_Position = uVP * w;
-}
-)";
-static const char* kModelFS = R"(
-in vec3 vN; in vec2 vUV; in vec3 vW;
-uniform sampler2D tBase; uniform vec4 uClip; uniform vec3 uAmbient; uniform vec3 uTint;
-uniform float uAlpha; uniform int uFlags; uniform float uExposure; uniform vec3 uEye;
-out vec4 frag;
-void main(){
-  if (dot(uClip.xyz, vW) < uClip.w) discard;
-  vec4 b = texture(tBase, vUV);
-  if ((uFlags & 4) != 0 && b.a < 0.5) discard;
-  vec3 lin = pow(b.rgb, vec3(2.2)) * uTint;
-  vec3 n = normalize(vN);
-  // ambient-cube style: brighter from above, a little rim from the view side
-  float up = n.z * 0.5 + 0.5;
-  vec3 light = uAmbient * (0.55 + 0.6 * up);
-  if ((uFlags & 1) != 0) light = vec3(1.0); else light += dynamicLight(vW, n);
-  vec3 c = lin * light * uExposure;
-  frag = vec4(c, ((uFlags & 8) != 0 ? b.a : 1.0) * uAlpha);
-}
-)";
-
 void ModelRenderer::init() {
-    prog_ = compileProgram(kModelVS, (std::string(dynLightGLSL()) + kModelFS).c_str(), "model");
-    glUseProgram(prog_);
-    glUniform1i(glGetUniformLocation(prog_, "tBase"), 0);
+    rhi::VertexLayout L; L.stride = 32; L.count = 3;
+    L.attrs[0] = {0, rhi::AttrFmt::F3, 0};
+    L.attrs[1] = {1, rhi::AttrFmt::F3, 12};
+    L.attrs[2] = {2, rhi::AttrFmt::F2, 24};
+    static const char* const samplers[8] = {"tBase"};
+    prog_ = rhi::dev().createShader("model", "model", L, samplers);
 }
 
 void ModelRenderer::clear() {
     for (auto& [k, m] : cache_) {
-        if (m->vbo) glDeleteBuffers(1, &m->vbo);
-        if (m->ibo) glDeleteBuffers(1, &m->ibo);
-        if (m->vao) glDeleteVertexArrays(1, &m->vao);
+        rhi::dev().destroyBuffer(m->vbo);
+        rhi::dev().destroyBuffer(m->ibo);
     }
     cache_.clear();
 }
@@ -77,15 +49,8 @@ GpuModel* ModelRenderer::get(Vfs& vfs, MaterialSystem& ms, const std::string& pa
             for (int mi : fam) s.push_back(mi >= 0 && mi < (int)mdl.materials.size() ? gm->mats[mi] : nullptr);
             gm->skins.push_back(s);
         }
-        glGenVertexArrays(1, &gm->vao); glBindVertexArray(gm->vao);
-        glGenBuffers(1, &gm->vbo); glBindBuffer(GL_ARRAY_BUFFER, gm->vbo);
-        glBufferData(GL_ARRAY_BUFFER, v.size() * 4, v.data(), GL_STATIC_DRAW);
-        glGenBuffers(1, &gm->ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gm->ibo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * 4, idx.data(), GL_STATIC_DRAW);
-        glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 32, (void*)0);
-        glEnableVertexAttribArray(1); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 32, (void*)12);
-        glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 32, (void*)24);
-        glBindVertexArray(0);
+        gm->vbo = rhi::dev().createBuffer(rhi::BufferKind::Vertex, v.size() * 4, v.data());
+        gm->ibo = rhi::dev().createBuffer(rhi::BufferKind::Index, idx.size() * 4, idx.data());
         gm->mins = mn; gm->maxs = mx; gm->ok = true;
     } else RF_LOG("model: %s: %s", path.c_str(), err.c_str());
     GpuModel* raw = gm.get();
@@ -110,25 +75,25 @@ Mat4 sourceTransform(Vec3 o, Vec3 a, float s) {
     return m;
 }
 
-void ModelRenderer::draw(const std::vector<ModelInstance>& list, const Mat4& vp, Vec3 eye, Vec4 clip, bool translucent, MaterialSystem& ms, float exposure) {
-    glUseProgram(prog_);
-    glUniformMatrix4fv(glGetUniformLocation(prog_, "uVP"), 1, GL_FALSE, vp.m);
-    glUniform4f(glGetUniformLocation(prog_, "uClip"), clip.x, clip.y, clip.z, clip.w);
-    glUniform1f(glGetUniformLocation(prog_, "uExposure"), exposure);
-    glUniform3f(glGetUniformLocation(prog_, "uEye"), eye.x, eye.y, eye.z);
-    if (lights) uploadDynLights(prog_, *lights, eye); else glUniform1i(glGetUniformLocation(prog_, "uNumLights"), 0);
-    int uM = glGetUniformLocation(prog_, "uM"), uAmb = glGetUniformLocation(prog_, "uAmbient"), uTint = glGetUniformLocation(prog_, "uTint");
-    int uFlags = glGetUniformLocation(prog_, "uFlags"), uAlpha = glGetUniformLocation(prog_, "uAlpha");
-    glActiveTexture(GL_TEXTURE0);
-    if (translucent) { glEnable(GL_BLEND); glDepthMask(GL_FALSE); }
+void ModelRenderer::draw(const std::vector<ModelInstance>& list, const Mat4& vp, Vec3 eye, Vec4 clip, bool translucent, MaterialSystem& ms, float exposure,
+                         const rhi::RenderState& base) {
+    auto& D = rhi::dev();
+    D.setShader(prog_);
+    rhi::PassUniforms pu = makePassUniforms(vp, clip, eye, exposure, lights);
+    D.setUniforms(0, &pu, sizeof pu);
+    rhi::RenderState st = base;
+    if (translucent) st.depthWrite = false; else st.blend = rhi::Blend::Off;
+    D.setState(st);
+    struct { float m[16]; float ambient[4]; float tint[4]; int32_t flags[4]; } u{};
     for (auto& inst : list) {
         GpuModel* g = inst.model;
         if (!g || !g->ok) continue;
         if (dot(Vec3{clip.x, clip.y, clip.z}, inst.center) + inst.radius < clip.w) continue;
-        glUniformMatrix4fv(uM, 1, GL_FALSE, inst.xform.m);
-        glUniform3f(uAmb, inst.ambient.x, inst.ambient.y, inst.ambient.z);
-        glUniform3f(uTint, inst.tint.x, inst.tint.y, inst.tint.z);
-        glBindVertexArray(g->vao);
+        std::memcpy(u.m, inst.xform.m, sizeof u.m);
+        u.ambient[0] = inst.ambient.x; u.ambient[1] = inst.ambient.y; u.ambient[2] = inst.ambient.z;
+        u.tint[0] = inst.tint.x; u.tint[1] = inst.tint.y; u.tint[2] = inst.tint.z;
+        D.setVertexBuffer(g->vbo);
+        D.setIndexBuffer(g->ibo);
         const auto& mats = (inst.skin > 0 && inst.skin < (int)g->skins.size()) ? g->skins[inst.skin] : g->mats;
         for (auto& p : g->parts) {
             Material* m = p.material >= 0 && p.material < (int)mats.size() ? mats[p.material] : nullptr;
@@ -136,16 +101,14 @@ void ModelRenderer::draw(const std::vector<ModelInstance>& list, const Mat4& vp,
             bool tr = m && (m->translucent || m->additive);
             if (tr != translucent) continue;
             if (m && m->noDraw) continue;
-            if (translucent) glBlendFunc(GL_SRC_ALPHA, m->additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
-            glBindTexture(GL_TEXTURE_2D, m && m->base ? m->base : ms.whiteTex());
-            int flags = (m && m->unlit ? 1 : 0) | (m && m->alphaTest ? 4 : 0) | (tr ? 8 : 0);
-            glUniform1i(uFlags, flags);
-            glUniform1f(uAlpha, m ? m->alpha : 1.f);
-            glDrawElements(GL_TRIANGLES, p.count, GL_UNSIGNED_INT, (void*)(intptr_t)(p.first * 4));
+            if (translucent) { st.blend = m->additive ? rhi::Blend::Additive : rhi::Blend::Alpha; D.setState(st); }
+            D.setTexture(0, m && m->base ? m->base : ms.whiteTex());
+            u.flags[0] = (m && m->unlit ? 1 : 0) | (m && m->alphaTest ? 4 : 0) | (tr ? 8 : 0);
+            u.tint[3] = m ? m->alpha : 1.f;
+            D.setUniforms(1, &u, sizeof u);
+            D.drawIndexed(p.first, p.count);
         }
     }
-    if (translucent) { glDisable(GL_BLEND); glDepthMask(GL_TRUE); }
-    glBindVertexArray(0);
 }
 
 } // namespace rf

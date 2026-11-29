@@ -31,6 +31,46 @@ FetchContent_Declare(miniz
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(miniz)
 
+# ---- Vulkan: headers, volk (runtime loader, no link-time dependency), VMA, glslang (build-time shader compiler) ----
+set(RF_VK_SDK_TAG vulkan-sdk-1.4.350.1)
+FetchContent_Declare(VulkanHeaders
+  GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+  GIT_TAG ${RF_VK_SDK_TAG}
+  GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(VulkanHeaders)
+# volk and VMA are compiled/used directly (their own CMake would look for an installed SDK)
+FetchContent_Declare(volk
+  GIT_REPOSITORY https://github.com/zeux/volk.git
+  GIT_TAG ${RF_VK_SDK_TAG}
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR none)
+FetchContent_Declare(VulkanMemoryAllocator
+  GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+  GIT_TAG v3.4.0
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR none)
+FetchContent_MakeAvailable(volk VulkanMemoryAllocator)
+add_library(volk STATIC ${volk_SOURCE_DIR}/volk.c)
+target_include_directories(volk PUBLIC ${volk_SOURCE_DIR})
+target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
+target_link_libraries(volk PUBLIC Vulkan::Headers ${CMAKE_DL_LIBS})
+add_library(vma INTERFACE)
+target_include_directories(vma SYSTEM INTERFACE ${vulkanmemoryallocator_SOURCE_DIR}/include)
+
+set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
+set(ENABLE_GLSLANG_BINARIES ON CACHE BOOL "" FORCE)
+set(ENABLE_GLSLANG_JS OFF CACHE BOOL "" FORCE)
+set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(glslang
+  GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+  GIT_TAG ${RF_VK_SDK_TAG}
+  GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(glslang)
+
 # ---- Dear ImGui (no CMake of its own) ----
 FetchContent_Declare(imgui
   GIT_REPOSITORY https://github.com/ocornut/imgui.git
@@ -43,14 +83,28 @@ add_library(imgui STATIC
   ${imgui_SOURCE_DIR}/imgui_tables.cpp
   ${imgui_SOURCE_DIR}/imgui_widgets.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-  ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
 target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
-target_link_libraries(imgui PUBLIC SDL3::SDL3-static)
+target_compile_definitions(imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
+target_link_libraries(imgui PUBLIC SDL3::SDL3-static volk)
 
 # ---- Refract ----
 file(GLOB_RECURSE REFRACT_SRC CONFIGURE_DEPENDS src/*.cpp)
-add_executable(refract ${REFRACT_SRC})
+# Shaders: GLSL 450 sources compiled to SPIR-V at build time and embedded (plus GLSL text for the GL fallback)
+file(GLOB RF_SHADERS CONFIGURE_DEPENDS src/render/shaders/*.glsl src/render/shaders/*.vert src/render/shaders/*.frag)
+set(RF_SHADER_GEN ${CMAKE_CURRENT_BINARY_DIR}/generated/shaders_gen.cpp)
+add_custom_command(OUTPUT ${RF_SHADER_GEN}
+  COMMAND ${CMAKE_COMMAND} -DGLSLANG=$<TARGET_FILE:glslang-standalone>
+          -DSRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders
+          -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/generated/shaders
+          -DOUT=${RF_SHADER_GEN} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake
+  DEPENDS ${RF_SHADERS} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake glslang-standalone
+  COMMENT "Compiling shaders to SPIR-V"
+  VERBATIM)
+add_executable(refract ${REFRACT_SRC} ${RF_SHADER_GEN})
 target_include_directories(refract PRIVATE src)
+target_link_libraries(refract PRIVATE volk vma)
 target_link_libraries(refract PRIVATE SDL3::SDL3-static imgui miniz)
 if(APPLE)
   target_link_libraries(refract PRIVATE "-framework OpenGL")

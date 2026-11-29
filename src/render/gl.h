@@ -22,7 +22,9 @@
     X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation) \
     X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLCOMPRESSEDTEXIMAGE2DPROC, glCompressedTexImage2D) \
     X(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap) X(PFNGLSTENCILOPSEPARATEPROC, glStencilOpSeparate) \
-    X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D) X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers) X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer) X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer) X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus) X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers) X(PFNGLDELETERENDERBUFFERSPROC, glDeleteRenderbuffers) X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLTEXIMAGE3DPROC, glTexImage3D) X(PFNGLUNIFORM4FVPROC, glUniform4fv) X(PFNGLUNIFORM1FVPROC, glUniform1fv)
+    X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D) X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers) X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer) X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer) X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus) X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers) X(PFNGLDELETERENDERBUFFERSPROC, glDeleteRenderbuffers) X(PFNGLUNIFORM2FPROC, glUniform2f) X(PFNGLTEXIMAGE3DPROC, glTexImage3D) X(PFNGLUNIFORM4FVPROC, glUniform4fv) X(PFNGLUNIFORM1FVPROC, glUniform1fv) \
+    X(PFNGLGETUNIFORMBLOCKINDEXPROC, glGetUniformBlockIndex) X(PFNGLUNIFORMBLOCKBINDINGPROC, glUniformBlockBinding) \
+    X(PFNGLBINDBUFFERRANGEPROC, glBindBufferRange) X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray)
 
 #define RF_GL_DECL(type, name) extern type rf_##name;
 RF_GL_FUNCS(RF_GL_DECL)
@@ -74,6 +76,10 @@ RF_GL_FUNCS(RF_GL_DECL)
 #define glTexImage3D rf_glTexImage3D
 #define glUniform4fv rf_glUniform4fv
 #define glUniform1fv rf_glUniform1fv
+#define glGetUniformBlockIndex rf_glGetUniformBlockIndex
+#define glUniformBlockBinding rf_glUniformBlockBinding
+#define glBindBufferRange rf_glBindBufferRange
+#define glDisableVertexAttribArray rf_glDisableVertexAttribArray
 
 #ifndef GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
 #define GL_COMPRESSED_RGB_S3TC_DXT1_EXT 0x83F0

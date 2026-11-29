@@ -102,7 +102,9 @@ private:
     Vec3 sampleLight(Vec3 p) const;   // linear light below/around a point (from world faces)
     Collision col_;
     Mat4 proj_;
-    unsigned portalProg_ = 0, portalVao_ = 0, portalVbo_ = 0, fsProg_ = 0, fsVao_ = 0;
+    rhi::Shader* portalProg_ = nullptr;
+    rhi::Shader* fsProg_ = nullptr;
+    rhi::RenderState rs_;           // current render state (GL-style) for the portal passes
     float time_ = 0;
     bool loaded_ = false;
 };

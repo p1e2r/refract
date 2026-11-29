@@ -1,37 +1,22 @@
 #include "render/overlays.h"
-#include "render/gl.h"
+#include "render/lights.h"
 #include "core/log.h"
 #include <algorithm>
 
 namespace rf {
 
-static const char* kOvVS = R"(
-layout(location=0) in vec3 aPos; layout(location=1) in vec2 aUV; layout(location=2) in vec3 aLight;
-uniform mat4 uVP; out vec2 vUV; out vec3 vL; out vec3 vW;
-void main(){ vUV = aUV; vL = aLight; vW = aPos; gl_Position = uVP * vec4(aPos, 1.0); }
-)";
-static const char* kOvFS = R"(
-in vec2 vUV; in vec3 vL; in vec3 vW;
-uniform sampler2D tBase; uniform vec4 uClip; uniform float uExposure; uniform int uUnlit; uniform vec3 uColor;
-out vec4 frag;
-void main(){
-  if (dot(uClip.xyz, vW) < uClip.w) discard;
-  vec4 b = texture(tBase, vUV);
-  vec3 c = pow(b.rgb, vec3(2.2)) * uColor * (uUnlit != 0 ? vec3(1.0) : vL) * uExposure;
-  frag = vec4(c, b.a);
-}
-)";
-
 void OverlayRenderer::init() {
-    prog_ = compileProgram(kOvVS, kOvFS, "overlay");
-    glUseProgram(prog_);
-    glUniform1i(glGetUniformLocation(prog_, "tBase"), 0);
+    rhi::VertexLayout L; L.stride = 32; L.count = 3;
+    L.attrs[0] = {0, rhi::AttrFmt::F3, 0};
+    L.attrs[1] = {1, rhi::AttrFmt::F2, 12};
+    L.attrs[2] = {2, rhi::AttrFmt::F3, 20};
+    static const char* const samplers[8] = {"tBase"};
+    prog_ = rhi::dev().createShader("overlay", "overlay", L, samplers);
 }
 
 void OverlayRenderer::destroy() {
-    if (vbo_) glDeleteBuffers(1, &vbo_);
-    if (vao_) glDeleteVertexArrays(1, &vao_);
-    vbo_ = vao_ = 0; batches_.clear();
+    rhi::dev().destroyBuffer(vbo_);
+    vbo_ = nullptr; batches_.clear();
 }
 
 void OverlayRenderer::build(const Bsp& bsp, const BspExtra& extra, MaterialSystem& ms, const WorldRenderer& world) {
@@ -71,37 +56,29 @@ void OverlayRenderer::build(const Bsp& bsp, const BspExtra& extra, MaterialSyste
     }
     std::stable_sort(batches_.begin(), batches_.end(), [](auto& a, auto& b) { return a.order < b.order; });
     if (all.empty()) return;
-    glGenVertexArrays(1, &vao_); glBindVertexArray(vao_);
-    glGenBuffers(1, &vbo_); glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferData(GL_ARRAY_BUFFER, all.size() * sizeof(V), all.data(), GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(V), (void*)0);
-    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(V), (void*)12);
-    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(V), (void*)20);
-    glBindVertexArray(0);
+    vbo_ = rhi::dev().createBuffer(rhi::BufferKind::Vertex, all.size() * sizeof(V), all.data());
     RF_LOG("overlays: %zu quads in %zu batches", all.size() / 6, batches_.size());
 }
 
-void OverlayRenderer::draw(const Mat4& vp, Vec4 clip, float exposure) {
-    if (!vao_) return;
-    glUseProgram(prog_);
-    glUniformMatrix4fv(glGetUniformLocation(prog_, "uVP"), 1, GL_FALSE, vp.m);
-    glUniform4f(glGetUniformLocation(prog_, "uClip"), clip.x, clip.y, clip.z, clip.w);
-    glUniform1f(glGetUniformLocation(prog_, "uExposure"), exposure);
-    int uUnlit = glGetUniformLocation(prog_, "uUnlit"), uColor = glGetUniformLocation(prog_, "uColor");
-    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
-    glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(-1, -4);
-    glBindVertexArray(vao_);
-    glActiveTexture(GL_TEXTURE0);
+void OverlayRenderer::draw(const Mat4& vp, Vec4 clip, float exposure, const rhi::RenderState& base) {
+    if (!vbo_) return;
+    auto& D = rhi::dev();
+    D.setShader(prog_);
+    rhi::PassUniforms pu = makePassUniforms(vp, clip, Vec3{}, exposure, nullptr);
+    D.setUniforms(0, &pu, sizeof pu);
+    rhi::RenderState st = base;
+    st.blend = rhi::Blend::Alpha; st.depthWrite = false;
+    st.depthBias = true; st.biasSlope = -1; st.biasConst = -4;
+    D.setState(st);
+    D.setVertexBuffer(vbo_);
+    struct { float color[4]; int32_t flags[4]; } u{};
     for (auto& b : batches_) {
-        glBindTexture(GL_TEXTURE_2D, b.mat->base);
-        glUniform1i(uUnlit, b.mat->unlit ? 1 : 0);
-        glUniform3f(uColor, b.mat->color[0], b.mat->color[1], b.mat->color[2]);
-        glDrawArrays(GL_TRIANGLES, b.first, b.count);
+        D.setTexture(0, b.mat->base);
+        u.color[0] = b.mat->color[0]; u.color[1] = b.mat->color[1]; u.color[2] = b.mat->color[2];
+        u.flags[0] = b.mat->unlit ? 1 : 0;
+        D.setUniforms(1, &u, sizeof u);
+        D.draw(b.first, b.count);
     }
-    glBindVertexArray(0);
-    glDisable(GL_POLYGON_OFFSET_FILL);
-    glDepthMask(GL_TRUE); glDisable(GL_BLEND);
 }
 
 } // namespace rf

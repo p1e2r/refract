@@ -6,16 +6,15 @@
 #include <vector>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include "render/gl.h"
+#include "render/rhi.h"
 #include "core/vfs.h"
 #include "core/log.h"
 #include "render/materials.h"
 #include "game/game.h"
 #include "launcher/importer.h"
+#include "launcher/export_pack.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
-#include "imgui_impl_opengl3.h"
-#include "miniz.h"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -30,7 +29,7 @@ enum class Screen { Launcher, Playing, Paused };
 
 struct App {
     SDL_Window* win = nullptr;
-    SDL_GLContext gl = nullptr;
+    rhi::Device* dev = nullptr;
     Vfs vfs;
     MaterialSystem* ms = nullptr;
     Game* game = nullptr;
@@ -70,7 +69,7 @@ void mountGame() {
 
 void applyWindowSettings() {
     SDL_SetWindowFullscreen(A.win, A.settings.fullscreen);
-    SDL_GL_SetSwapInterval(A.settings.vsync ? 1 : 0);
+    A.dev->setVsync(A.settings.vsync);
 }
 
 bool startMap(const std::string& name) {
@@ -82,14 +81,7 @@ bool startMap(const std::string& name) {
 }
 
 void saveScreenshot(const std::string& path) {
-    int w, h; SDL_GetWindowSizeInPixels(A.win, &w, &h);
-    std::vector<uint8_t> px((size_t)w * h * 4), flip(px.size());
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-    for (int y = 0; y < h; y++) std::memcpy(&flip[(size_t)y * w * 4], &px[(size_t)(h - 1 - y) * w * 4], (size_t)w * 4);
-    size_t len = 0;
-    void* png = tdefl_write_image_to_png_file_in_memory(flip.data(), w, h, 4, &len);
-    if (png) { std::ofstream(path, std::ios::binary).write((const char*)png, len); mz_free(png); RF_LOG("screenshot: %s", path.c_str()); }
+    A.dev->requestScreenshot(path);   // written at the end of this frame (scene + UI)
 }
 
 // --------------------------------------------------------------- UI
@@ -170,6 +162,7 @@ void launcherUI() {
     ImGui::SeparatorText("Controls");
     ImGui::TextDisabled("WASD move, Space jump, Ctrl crouch, Mouse look\nLMB blue portal, RMB orange portal\nEsc menu, F1 noclip, F2 debug overlay");
     if (!A.status.empty()) { ImGui::Spacing(); ImGui::TextWrapped("%s", A.status.c_str()); }
+    ImGui::Spacing(); ImGui::TextDisabled("Renderer: %s", A.dev->description());
     ImGui::EndChild();
     ImGui::SameLine();
 
@@ -249,7 +242,7 @@ void runScript(Input& in) {
         if (cmd == "noclip") { int v; ss >> v; A.game->noclip = v; continue; }
         if (cmd == "prop") { std::string m; Vec3 o, a; ss >> m >> o.x >> o.y >> o.z >> a.x >> a.y >> a.z; A.game->addDebugProp(m, o, a); continue; }
         if (cmd == "shoot") { std::string w; ss >> w; if (w == "blue") in.fireBlue = true; else in.fireOrange = true; return; }
-        if (cmd == "shot") { std::string f; ss >> f; saveScreenshot(f); continue; }
+        if (cmd == "shot") { std::string f; ss >> f; saveScreenshot(f); return; }   // captures the frame rendered next
         if (cmd == "print") { Vec3 o = A.game->origin; RF_LOG("STATE pos %.1f %.1f %.1f yaw %.1f pitch %.1f teleports %d blue %d orange %d",
             o.x, o.y, o.z, A.game->yaw, A.game->pitch, A.game->teleports, A.game->portals[0].placed, A.game->portals[1].placed); continue; }
         if (cmd == "quit") { A.running = false; return; }
@@ -261,6 +254,8 @@ void runScript(Input& in) {
 int main(int argc, char** argv) {
     std::string argMap, argRoot, argScript, argImport; std::vector<std::string> argMounts;
     int argW = 1600, argH = 900;
+    std::string argRenderer; bool argValidate = false;
+    if (const char* env = SDL_getenv("REFRACT_RENDERER")) argRenderer = env;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
@@ -270,29 +265,77 @@ int main(int argc, char** argv) {
         else if (a == "--import") argImport = next();
         else if (a == "--mount") argMounts.push_back(next());
         else if (a == "--size") { argW = std::atoi(next().c_str()); argH = std::atoi(next().c_str()); }
+        else if (a == "--renderer") argRenderer = next();
+        else if (a == "--vk-validate") argValidate = true;
+        else if (a == "--export-pack") {
+            // refract --export-pack out.zip sp_a1_intro1,sp_a2_laser_intro [--no-ui] [--root <install>]
+            std::string out = next(), list = next();
+            rf::ExportOptions opt;
+            for (int j = i + 1; j < argc; j++) {
+                std::string o = argv[j];
+                if (o == "--no-ui") opt.withUI = false;
+                else if (o == "--no-sounds") opt.withSounds = false;
+                else if (o == "--root" && j + 1 < argc) argRoot = argv[++j];
+            }
+            std::vector<std::string> maps;
+            for (size_t s = 0; s <= list.size();) {
+                size_t e = list.find(',', s); if (e == std::string::npos) e = list.size();
+                if (e > s) maps.push_back(list.substr(s, e - s));
+                s = e + 1;
+            }
+            std::string root = argRoot.empty() ? rf::loadSavedGameRoot() : argRoot;
+            if (root.empty() || out.empty() || maps.empty()) {
+                RF_LOG("usage: refract --export-pack <out.zip> <map1,map2,...> [--root <Portal 2 folder>] [--no-ui] [--no-sounds]");
+                return 2;
+            }
+            rf::Vfs vfs; vfs.mountGameRoot(root);
+            rf::ExportReport rep;
+            bool ok = rf::exportPack(vfs, maps, out, opt, rep);
+            for (auto& m : rep.missing) RF_LOG("  missing: %s", m.c_str());
+            RF_LOG("%s: %s (%d files, %.1f MB)%s%s", ok ? "Wrote" : "FAILED", out.c_str(), rep.files, rep.bytes / 1048576.0,
+                   rep.error.empty() ? "" : " - ", rep.error.c_str());
+            return ok ? 0 : 1;
+        }
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) { RF_LOG("SDL_Init: %s", SDL_GetError()); return 1; }
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    A.win = SDL_CreateWindow("Refract", argW, argH, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    if (!A.win) { RF_LOG("window: %s", SDL_GetError()); return 1; }
-    A.gl = SDL_GL_CreateContext(A.win);
-    if (!A.gl) { RF_LOG("GL context: %s", SDL_GetError()); return 1; }
-    SDL_GL_MakeCurrent(A.win, A.gl);
-    if (!loadGL()) { RF_LOG("OpenGL 4.1 is required"); return 1; }
-    int sb = 0; SDL_GL_GetAttribute(SDL_GL_STENCIL_SIZE, &sb); if (sb < 8) RF_LOG("warning: stencil bits = %d, portals need 8", sb);
+    const SDL_WindowFlags baseFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    // Vulkan by default (MoltenVK on macOS); OpenGL 4.1 when asked for or when Vulkan is unavailable.
+    if (argRenderer != "gl" && argRenderer != "opengl") {
+        rhi::prepareVulkanLoader();
+        A.win = SDL_CreateWindow("Refract", argW, argH, baseFlags | SDL_WINDOW_VULKAN);
+        if (A.win) {
+            std::string err;
+            A.dev = rhi::createVulkanDevice(A.win, argValidate, err);
+            if (!A.dev) {
+                RF_LOG("Vulkan unavailable (%s) - falling back to OpenGL", err.c_str());
+                SDL_DestroyWindow(A.win); A.win = nullptr;
+            }
+        } else RF_LOG("Vulkan window: %s - falling back to OpenGL", SDL_GetError());
+    }
+    if (!A.dev) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+        SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        A.win = SDL_CreateWindow("Refract", argW, argH, baseFlags | SDL_WINDOW_OPENGL);
+        if (!A.win) { RF_LOG("window: %s", SDL_GetError()); return 1; }
+        A.dev = rhi::createGLDevice(A.win);
+        if (!A.dev) {
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Refract", "Refract needs a GPU with Vulkan 1.1 (or MoltenVK) or OpenGL 4.1.", A.win);
+            return 1;
+        }
+    }
+    rhi::setDevice(A.dev);
+    RF_LOG("renderer: %s", A.dev->description());
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     styleUI();
-    ImGui_ImplSDL3_InitForOpenGL(A.win, A.gl);
-    ImGui_ImplOpenGL3_Init("#version 410 core");
+    A.dev->imguiInit(A.win);
 
     A.prefDir = pref();
     A.settings.load(A.prefDir + "settings.txt");
@@ -315,7 +358,7 @@ int main(int argc, char** argv) {
     if (!argScript.empty()) {
         std::ifstream f(argScript); std::string line;
         while (std::getline(f, line)) A.script.push_back(line);
-        A.settings.vsync = false; SDL_GL_SetSwapInterval(0);
+        A.settings.vsync = false; A.dev->setVsync(false);
     }
     if (!argMap.empty()) startMap(argMap);
 
@@ -363,21 +406,24 @@ int main(int argc, char** argv) {
         } else if (!A.script.empty()) { Input in; runScript(in); }
 
         int w, h; SDL_GetWindowSizeInPixels(A.win, &w, &h);
-        if (A.screen == Screen::Launcher) { glViewport(0, 0, w, h); glClearColor(0.05f, 0.06f, 0.07f, 1); glClear(GL_COLOR_BUFFER_BIT); }
-        else A.game->render(w, h);
+        if (w <= 0 || h <= 0 || !A.dev->beginFrame(w, h)) { SDL_Delay(10); continue; }
+        if (A.screen == Screen::Launcher) { static const float bg[4] = {0.05f, 0.06f, 0.07f, 1}; A.dev->beginPass(nullptr, bg, false); }
+        else A.game->render(w, h);   // ends inside the window pass
 
-        ImGui_ImplOpenGL3_NewFrame();
+        A.dev->imguiNewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
         if (A.screen == Screen::Launcher) launcherUI();
         else { hudUI(); if (A.screen == Screen::Paused) pauseUI(); }
         ImGui::Render();
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        SDL_GL_SwapWindow(A.win);
+        A.dev->imguiRender(ImGui::GetDrawData());
+        A.dev->endFrame();
     }
     if (A.importThread.joinable()) { A.import.cancel = true; A.importThread.join(); }
+    A.dev->waitIdle();
     delete A.game; delete A.ms;
-    ImGui_ImplOpenGL3_Shutdown(); ImGui_ImplSDL3_Shutdown(); ImGui::DestroyContext();
-    SDL_GL_DestroyContext(A.gl); SDL_DestroyWindow(A.win); SDL_Quit();
+    A.dev->imguiShutdown(); ImGui_ImplSDL3_Shutdown(); ImGui::DestroyContext();
+    delete A.dev; rhi::setDevice(nullptr);
+    SDL_DestroyWindow(A.win); SDL_Quit();
     return 0;
 }

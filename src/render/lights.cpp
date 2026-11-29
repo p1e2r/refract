@@ -1,9 +1,9 @@
 #include "render/lights.h"
-#include "render/gl.h"
 #include "core/log.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace rf {
 
@@ -55,25 +55,33 @@ std::vector<DynLight> collectDynLights(const std::vector<BspEntity>& ents) {
     return out;
 }
 
-void uploadDynLights(unsigned prog, const std::vector<DynLight>& lights, Vec3 eye) {
+void fillPassLights(rhi::PassUniforms& pu, const std::vector<DynLight>* lights, Vec3 eye) {
+    std::memset(pu.lightPos, 0, sizeof pu.lightPos);
+    std::memset(pu.lightColor, 0, sizeof pu.lightColor);
+    std::memset(pu.lightDir, 0, sizeof pu.lightDir);
+    pu.misc[0] = 0;
+    if (!lights) return;
     std::vector<const DynLight*> on;
-    for (auto& l : lights) if (l.on) on.push_back(&l);
+    for (auto& l : *lights) if (l.on) on.push_back(&l);
     std::sort(on.begin(), on.end(), [&](auto* a, auto* b) {
         return length(a->pos - eye) - a->radius < length(b->pos - eye) - b->radius; });
     int n = std::min<int>((int)on.size(), kMaxDynLights);
-    float pos[32] = {}, col[32] = {}, dir[32] = {}, inner[8] = {};
     for (int i = 0; i < n; i++) {
         const DynLight& L = *on[i];
-        pos[i * 4] = L.pos.x; pos[i * 4 + 1] = L.pos.y; pos[i * 4 + 2] = L.pos.z; pos[i * 4 + 3] = L.radius;
-        col[i * 4] = L.color.x; col[i * 4 + 1] = L.color.y; col[i * 4 + 2] = L.color.z;
-        dir[i * 4] = L.dir.x; dir[i * 4 + 1] = L.dir.y; dir[i * 4 + 2] = L.dir.z; dir[i * 4 + 3] = L.cosOuter;
-        inner[i] = L.cosInner;
+        pu.lightPos[i][0] = L.pos.x; pu.lightPos[i][1] = L.pos.y; pu.lightPos[i][2] = L.pos.z; pu.lightPos[i][3] = L.radius;
+        pu.lightColor[i][0] = L.color.x; pu.lightColor[i][1] = L.color.y; pu.lightColor[i][2] = L.color.z; pu.lightColor[i][3] = L.cosInner;
+        pu.lightDir[i][0] = L.dir.x; pu.lightDir[i][1] = L.dir.y; pu.lightDir[i][2] = L.dir.z; pu.lightDir[i][3] = L.cosOuter;
     }
-    glUniform1i(glGetUniformLocation(prog, "uNumLights"), n);
-    glUniform4fv(glGetUniformLocation(prog, "uLightPos"), kMaxDynLights, pos);
-    glUniform4fv(glGetUniformLocation(prog, "uLightColor"), kMaxDynLights, col);
-    glUniform4fv(glGetUniformLocation(prog, "uLightDir"), kMaxDynLights, dir);
-    glUniform1fv(glGetUniformLocation(prog, "uLightInner"), kMaxDynLights, inner);
+    pu.misc[0] = n;
+}
+
+rhi::PassUniforms makePassUniforms(const Mat4& vp, Vec4 clip, Vec3 eye, float exposure, const std::vector<DynLight>* lights) {
+    rhi::PassUniforms pu{};
+    std::memcpy(pu.vp, vp.m, sizeof pu.vp);
+    pu.clip[0] = clip.x; pu.clip[1] = clip.y; pu.clip[2] = clip.z; pu.clip[3] = clip.w;
+    pu.eye[0] = eye.x; pu.eye[1] = eye.y; pu.eye[2] = eye.z; pu.eye[3] = exposure;
+    fillPassLights(pu, lights, eye);
+    return pu;
 }
 
 }

@@ -11,11 +11,12 @@ public:
     void init();
     void build(const Bsp& bsp, const BspExtra& extra, MaterialSystem& ms, const WorldRenderer& world);
     void destroy();
-    void draw(const Mat4& vp, Vec4 clip, float exposure);
+    void draw(const Mat4& vp, Vec4 clip, float exposure, const rhi::RenderState& base);
     int count() const { return (int)batches_.size(); }
 private:
     struct Batch { Material* mat; int first, count; int order; };
-    unsigned prog_ = 0, vao_ = 0, vbo_ = 0;
+    rhi::Shader* prog_ = nullptr;
+    rhi::Buffer* vbo_ = nullptr;
     std::vector<Batch> batches_;
 };
 

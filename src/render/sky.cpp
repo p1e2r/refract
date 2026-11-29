@@ -1,26 +1,19 @@
 #include "render/sky.h"
-#include "render/gl.h"
+#include <cstring>
 #include "core/log.h"
 
 namespace rf {
-
-static const char* kSkyVS = R"(
-layout(location=0) in vec3 aPos; layout(location=1) in vec2 aUV;
-uniform mat4 uVP; out vec2 vUV;
-void main(){ vUV = aUV; vec4 p = uVP * vec4(aPos, 1.0); gl_Position = p.xyww; }
-)";
-static const char* kSkyFS = R"(
-in vec2 vUV; uniform sampler2D tBase; out vec4 frag;
-void main(){ frag = vec4(pow(texture(tBase, vUV).rgb, vec3(2.2)), 1.0); }
-)";
 
 // Face suffixes and their world directions (Source Z-up). Order matches faces_[].
 // NOTE: orientation of each face image should be confirmed against real maps.
 static const char* kSuffix[6] = {"ft", "bk", "lf", "rt", "up", "dn"};
 
 void SkyRenderer::init() {
-    prog_ = compileProgram(kSkyVS, kSkyFS, "sky");
-    glUseProgram(prog_); glUniform1i(glGetUniformLocation(prog_, "tBase"), 0);
+    rhi::VertexLayout L; L.stride = 20; L.count = 2;
+    L.attrs[0] = {0, rhi::AttrFmt::F3, 0};
+    L.attrs[1] = {1, rhi::AttrFmt::F2, 12};
+    static const char* const samplers[8] = {"tBase"};
+    prog_ = rhi::dev().createShader("sky", "sky", L, samplers);
     // unit cube faces: center dir, image-right axis, image-up axis
     const Vec3 c[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     const Vec3 r[6] = {{0, -1, 0}, {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, -1, 0}, {0, -1, 0}};
@@ -31,12 +24,7 @@ void SkyRenderer::init() {
         float uv[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
         for (int i : {0, 1, 2, 0, 2, 3}) v.insert(v.end(), {q[i].x * 10, q[i].y * 10, q[i].z * 10, uv[i][0], uv[i][1]});
     }
-    glGenVertexArrays(1, &vao_); glBindVertexArray(vao_);
-    glGenBuffers(1, &vbo_); glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-    glBufferData(GL_ARRAY_BUFFER, v.size() * 4, v.data(), GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 20, (void*)0);
-    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 20, (void*)12);
-    glBindVertexArray(0);
+    vbo_ = rhi::dev().createBuffer(rhi::BufferKind::Vertex, v.size() * 4, v.data());
 }
 
 void SkyRenderer::load(MaterialSystem& ms, const std::string& name) {
@@ -51,22 +39,21 @@ void SkyRenderer::load(MaterialSystem& ms, const std::string& name) {
     RF_LOG("sky: %s", name.c_str());
 }
 
-void SkyRenderer::draw(const Mat4& proj, Vec3 f, Vec3 l, Vec3 u) {
+void SkyRenderer::draw(const Mat4& proj, Vec3 f, Vec3 l, Vec3 u, const rhi::RenderState& base) {
     if (!active()) return;
     Mat4 vp = proj * Mat4::view({0, 0, 0}, f, l, u);
-    glUseProgram(prog_);
-    glUniformMatrix4fv(glGetUniformLocation(prog_, "uVP"), 1, GL_FALSE, vp.m);
-    glDepthMask(GL_FALSE);
-    glBindVertexArray(vao_);
-    glActiveTexture(GL_TEXTURE0);
+    auto& D = rhi::dev();
+    D.setShader(prog_);
+    D.setUniforms(1, vp.m, sizeof vp.m);
+    rhi::RenderState st = base;
+    st.depthWrite = false; st.blend = rhi::Blend::Off;
+    D.setState(st);
+    D.setVertexBuffer(vbo_);
+    rhi::SamplerDesc clampS; clampS.clampU = clampS.clampV = true; clampS.aniso = true;
     for (int i = 0; i < 6; i++) {
-        glBindTexture(GL_TEXTURE_2D, faces_[i]->base);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glDrawArrays(GL_TRIANGLES, i * 6, 6);
+        D.setTexture(0, faces_[i]->base, &clampS);
+        D.draw(i * 6, 6);
     }
-    glBindVertexArray(0);
-    glDepthMask(GL_TRUE);
 }
 
 }
