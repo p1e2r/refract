@@ -444,23 +444,37 @@ def build_map():
     b.face(1, 1, 544.0, 352, 416, 0, 192, "white")
     b.face(2, 1, 192.0, 352, 416, 480, 544, "nodraw")
     n_all = len(b.faces)
+    # ---- func_door slab x600..616 y160..288 z0..128 (model 3), opens upward when the floor button is pressed
+    b.face(0, -1, 600.0, 160, 288, 0, 128, "black")
+    b.face(0, 1, 616.0, 160, 288, 0, 128, "black")
+    b.face(1, -1, 160.0, 600, 616, 0, 128, "black")
+    b.face(1, 1, 288.0, 600, 616, 0, 128, "black")
+    b.face(2, 1, 128.0, 600, 616, 160, 288, "black")
+    n_door = len(b.faces)
     # ---- brushes (outward planes): 6 room shell boxes, platform, pillar
     boxes = [((-16, -16, -16), (X + 16, Y + 16, 0)), ((-16, -16, Z), (X + 16, Y + 16, Z + 16)),
              ((-16, -16, 0), (0, Y + 16, Z)), ((X, -16, 0), (X + 16, Y + 16, Z)),
              ((0, -16, 0), (X, 0, Z)), ((0, Y, 0), (X, Y + 16, Z)),
-             ((704, 480, 0), (960, 704, 128)), ((352, 480, 0), (416, 544, 192))]
+             ((704, 480, 0), (960, 704, 128)), ((352, 480, 0), (416, 544, 192)),
+             ((600, 160, 0), (616, 288, 128))]
     for mn, mx in boxes:
         b.box_brush(mn, mx)
     models = [((-16, -16, -16), (X + 16, Y + 16, Z + 16), (0, 0, 0), 0, 0, n_world),
               ((352, 480, 0), (416, 544, 192), (0, 0, 0), 0, n_world, n_all - n_world),
-              ((896, 32, 0), (992, 128, 128), (0, 0, 0), 0, n_all, 0)]   # model 2: changelevel trigger volume (no faces)
+              ((896, 32, 0), (992, 128, 128), (0, 0, 0), 0, n_all, 0),   # model 2: changelevel trigger volume (no faces)
+              ((600, 160, 0), (616, 288, 128), (0, 0, 0), 0, n_all, n_door - n_all)]   # model 3: func_door slab
     ents = ('{\n"classname" "worldspawn"\n"skyname" "sky_test"\n}\n'
             '{\n"classname" "info_player_start"\n"origin" "512 384 0"\n"angles" "0 90 0"\n}\n'
             '{\n"classname" "light"\n"origin" "512 384 320"\n"_light" "255 240 220 500"\n}\n'
             '{\n"classname" "prop_weighted_cube"\n"origin" "832 592 144"\n"angles" "0 0 0"\n}\n'
             '{\n"classname" "func_brush"\n"model" "*1"\n"origin" "0 0 0"\n}\n'
             '{\n"classname" "trigger_changelevel"\n"model" "*2"\n"map" "rf_test_loose"\n"landmark" "rf_lm"\n}\n'
-            '{\n"classname" "info_landmark"\n"targetname" "rf_lm"\n"origin" "512 384 0"\n}\n')
+            '{\n"classname" "info_landmark"\n"targetname" "rf_lm"\n"origin" "512 384 0"\n}\n'
+            '{\n"classname" "func_door"\n"model" "*3"\n"targetname" "rf_door"\n"origin" "0 0 0"\n"movedir" "-90 0 0"\n"speed" "200"\n"lip" "8"\n}\n'
+            '{\n"classname" "prop_floor_button"\n"targetname" "rf_button"\n"origin" "300 600 0"\n"angles" "0 0 0"\n'
+            '"OnPressed" "rf_door\x1bOpen\x1b\x1b0\x1b-1"\n"OnUnPressed" "rf_door\x1bClose\x1b\x1b0\x1b-1"\n}\n'
+            '{\n"classname" "logic_auto"\n"OnMapSpawn" "rf_relay,Trigger,,0,-1"\n}\n'
+            '{\n"classname" "logic_relay"\n"targetname" "rf_relay"\n"OnTrigger" "rf_relay,FireUser1,,0.5,-1"\n}\n')
     return b, models, ents.encode() + b"\0"
 
 

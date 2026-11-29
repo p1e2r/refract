@@ -84,9 +84,15 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     stage("cubemaps");
     sky_.load(ms_, bsp_.entities.empty() ? std::string() : bsp_.entities[0].get("skyname"));
     world_.build(bsp_, ms_);
+    world_.modelTransform = [this](int model, Xf& xf) {
+        for (const SimBrushModel& b : sim_.brushModels()) if (b.model == model) { xf = b.xf; return b.visible; }
+        return true;
+    };
     stage("world+materials");
     col_.build(bsp_);
     stage("collision");
+    sim_.load(bsp_, &extra_, *this);
+    stage("entities+physics");
     {
         models_.clear();
         overlays_.build(bsp_, extra_, ms_, world_);
@@ -122,6 +128,7 @@ bool Game::loadMap(const std::string& name, std::string& err) {
 }
 
 void Game::unload() {
+    sim_.unload();
     world_.destroy();
     overlays_.destroy();
     staticProps_.clear();
@@ -161,7 +168,11 @@ bool Game::skipForPortal(int brush, Vec3 s, Vec3 e, Vec3 mins, Vec3 maxs) const 
 
 Trace Game::traceHull(Vec3 s, Vec3 e) const {
     Vec3 mn = hullMins(), mx = hullMaxs();
-    return col_.trace(s, e, mn, mx, MASK_PLAYERSOLID, [&](int b, const Vec3& ss, const Vec3& ee) { return skipForPortal(b, ss, ee, mn, mx); });
+    Trace t = col_.trace(s, e, mn, mx, MASK_PLAYERSOLID, [&](int b, const Vec3& ss, const Vec3& ee) { return skipForPortal(b, ss, ee, mn, mx); });
+    if (t.allSolid) return t;
+    Trace m = const_cast<Sim&>(sim_).trace(s, e, mn, mx, MASK_PLAYERSOLID, const_cast<Sim&>(sim_).carriedEntity());
+    if (m.allSolid || m.fraction < t.fraction) return m;
+    return t;
 }
 
 // ---------------------------------------------------------------- movement
@@ -343,6 +354,20 @@ void Game::tick(const Input& in, float dt) {
     if (!noclip && pendingLevel.empty()) checkChangeLevels();
 
     Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
+    if (in.use && !lastUse_) sim_.use(eye(), f);
+    lastUse_ = in.use;
+    sim_.tick(dt);
+    if (!sim_.pendingLevelChange.empty() && pendingLevel.empty()) {
+        pendingLevel = sim_.pendingLevelChange; sim_.pendingLevelChange.clear();
+        pendingLandmark.clear(); landmarkOffset = {};
+        for (auto& e : bsp_.entities)
+            if (e.get("classname") == "trigger_changelevel" && e.get("map") == pendingLevel && !e.get("landmark").empty()) {
+                pendingLandmark = e.get("landmark");
+                for (auto& lm : bsp_.entities)
+                    if (lm.get("classname") == "info_landmark" && lm.get("targetname") == pendingLandmark) landmarkOffset = origin - lm.vec("origin");
+                break;
+            }
+    }
     if (in.fireBlue) firePortal(0, eye(), f);
     if (in.fireOrange) firePortal(1, eye(), f);
     for (auto& p : portals) if (p.placed) p.open = std::min(1.f, p.open + dt * 4.f);
@@ -425,6 +450,7 @@ bool Game::fitPortal(int which, Vec3& o, Vec3 f, Vec3 l, Vec3 u, const BspPlane&
 bool Game::firePortal(int which, Vec3 start, Vec3 dir) {
     Trace t = col_.line(start, start + dir * 16384.f, MASK_PORTALSHOT);
     auto fail = [&](const char* msg) { lastMessage = msg; messageTime = 1.5f; return false; };
+    if (!sim_.hasPortalGun || !sim_.canFire[which]) return false;
     if (t.fraction >= 1 || t.side < 0) return fail("Portal shot hit nothing");
     if (!surfacePortalable(t)) return fail("Surface can't hold a portal");
     Vec3 f = t.normal;
@@ -436,6 +462,7 @@ bool Game::firePortal(int which, Vec3 start, Vec3 dir) {
     o = o - f * (dot(o, f) - t.planeDist * (dot(t.normal, f) > 0 ? 1.f : -1.f)); // snap onto plane
     BspPlane pl{t.normal, t.planeDist, 0};
     if (!fitPortal(which, o, f, l, u, pl)) return fail("Portal doesn't fit there");
+    if (sim_.blocksPortal(o, f)) return fail("Surface can't hold a portal");
     Portal& p = portals[which];
     p.placed = true; p.o = o; p.f = f; p.l = l; p.u = u; p.open = 0;
     return true;
@@ -512,6 +539,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     {
         float ex = 1.f;
         models_.draw(staticProps_, vp, eyeP, clip, false, ms_, ex, rs_);
+        models_.draw(simInstances_, vp, eyeP, clip, false, ms_, ex, rs_);
         overlays_.draw(vp, clip, ex, rs_);
     }
 
@@ -563,6 +591,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
 
     world_.draw(vp, eyeP, clip, true, rs_);
     models_.draw(staticProps_, vp, eyeP, clip, true, ms_, 1.f, rs_);
+    models_.draw(simInstances_, vp, eyeP, clip, true, ms_, 1.f, rs_);
 
     // rims + closed portals (only one placed)
     rs_.blend = rhi::Blend::Alpha; rs_.depthWrite = false;
@@ -577,7 +606,24 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     rs_.depthWrite = true; rs_.blend = rhi::Blend::Off;
 }
 
+// Model instances for the Sim's live objects (cubes, buttons, doors...), refreshed every frame.
+void Game::refreshSimInstances() {
+    simInstances_.clear();
+    for (const SimObject& o : sim_.objects()) {
+        if (!o.visible || o.model.empty()) continue;
+        GpuModel* g = models_.get(vfs_, ms_, o.model);
+        if (!g->ok) continue;
+        ModelInstance mi;
+        mi.model = g; mi.xform = o.mat; mi.skin = o.skin;
+        mi.center = o.xf.o; mi.radius = length(g->maxs - g->mins);
+        mi.ambient = sampleLight(o.xf.o + Vec3{0, 0, 8});
+        mi.tint = Vec3{1, 1, 1} * o.fade;
+        simInstances_.push_back(mi);
+    }
+}
+
 void Game::render(int w, int h) {
+    refreshSimInstances();
     post_.beginScene(w, h);
     renderScene(w, h);
     float now = time_;

@@ -51,10 +51,10 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
     if (!prog_) initShaders();
 
     // Which faces to draw, and with which offset/rotation (brush entities)
-    struct FaceRef { int face; Vec3 org; Vec3 ax[3]; bool rot; };
+    struct FaceRef { int face; Vec3 org; Vec3 ax[3]; bool rot; int model; };
     std::vector<FaceRef> refs;
     if (!bsp.models.empty())
-        for (int i = 0; i < bsp.models[0].numFaces; i++) refs.push_back({bsp.models[0].firstFace + i, {}, {}, false});
+        for (int i = 0; i < bsp.models[0].numFaces; i++) refs.push_back({bsp.models[0].firstFace + i, {}, {}, false, 0});
     for (auto& e : bsp.entities) {
         std::string mdl = e.get("model");
         if (mdl.size() < 2 || mdl[0] != '*') continue;
@@ -62,16 +62,16 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
         if (cls.rfind("trigger_", 0) == 0 || cls == "func_areaportal" || cls == "func_occluder" || cls == "func_clip_vphysics") continue;
         int mi = std::atoi(mdl.c_str() + 1);
         if (mi <= 0 || mi >= (int)bsp.models.size()) continue;
+        // kept in model space; placed every frame via modelTransform (falls back to the spawn origin)
+        for (int i = 0; i < bsp.models[mi].numFaces; i++) refs.push_back({bsp.models[mi].firstFace + i, {}, {}, false, mi});
         Vec3 org = e.vec("origin"), ang = e.vec("angles");
-        Vec3 f, l, u; angleVectors(ang.x, ang.y, f, l, u);
-        bool rot = std::fabs(ang.x) + std::fabs(ang.y) + std::fabs(ang.z) > 0.01f;
-        for (int i = 0; i < bsp.models[mi].numFaces; i++) refs.push_back({bsp.models[mi].firstFace + i, org, {f, l, u}, rot});
+        spawnXf_[mi] = Xf::fromAngles(org, ang);
     }
 
     Atlas atlas;
     faceLight_.assign(bsp.faces.size(), Vec3{0.5f, 0.5f, 0.5f});
-    std::map<Material*, std::vector<WorldVertex>> opaque, trans;
-    std::map<Material*, Vec3> transCenter;
+    std::map<std::pair<int, Material*>, std::vector<WorldVertex>> opaque, trans;
+    std::map<std::pair<int, Material*>, Vec3> transCenter;
     int skipped = 0;
 
     // reserve a 4x4 white block at atlas origin for faces without lightmaps (full bright)
@@ -161,8 +161,9 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
         };
 
         bool tr = mat->translucent || mat->water || mat->additive;
-        auto& out = tr ? trans[mat] : opaque[mat];
-        if (tr) { Vec3 c{}; for (auto& p : poly) c += xform(p); transCenter[mat] = c / (float)poly.size(); }
+        auto key = std::make_pair(ref.model, mat);
+        auto& out = tr ? trans[key] : opaque[key];
+        if (tr) { Vec3 c{}; for (auto& p : poly) c += xform(p); transCenter[key] = c / (float)poly.size(); }
 
         if (f.dispinfo >= 0 && f.dispinfo < (int)bsp.disps.size() && poly.size() == 4) {
             const BspDispInfo& di = bsp.disps[f.dispinfo];
@@ -207,8 +208,8 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
     // finalize lightmap V coordinates
     std::vector<WorldVertex> all;
     auto emit = [&](auto& m, bool tr) {
-        for (auto& [mat, vs] : m) {
-            DrawBatch b{mat, (int)all.size(), (int)vs.size(), tr, tr ? transCenter[mat] : Vec3{}};
+        for (auto& [key, vs] : m) {
+            DrawBatch b{key.second, (int)all.size(), (int)vs.size(), tr, tr ? transCenter[key] : Vec3{}, key.first};
             for (auto v : vs) { v.lm[1] /= atlas.h; all.push_back(v); }
             batches_.push_back(b);
         }
@@ -243,6 +244,7 @@ void WorldRenderer::destroy() {
     D.destroyBuffer(vbo_); vbo_ = nullptr;
     for (auto& t : lmTex_) { D.destroyTexture(t); t = nullptr; }
     batches_.clear();
+    spawnXf_.clear();
 }
 
 void WorldRenderer::draw(const Mat4& vp, Vec3 eye, Vec4 clip, bool translucentPass, const rhi::RenderState& base) {
@@ -257,14 +259,31 @@ void WorldRenderer::draw(const Mat4& vp, Vec3 eye, Vec4 clip, bool translucentPa
     std::vector<const DrawBatch*> list;
     for (auto& b : batches_) if (b.translucent == translucentPass) list.push_back(&b);
     rhi::RenderState st = base;
+    if (!translucentPass) std::stable_sort(list.begin(), list.end(), [](auto* a, auto* b) { return a->model < b->model; });
     if (translucentPass) {
         std::sort(list.begin(), list.end(), [&](auto* a, auto* b) { return length(a->center - eye) > length(b->center - eye); });
         st.depthWrite = false;
     } else st.blend = rhi::Blend::Off;
     D.setState(st);
     struct { float color[4]; float envTint[4]; int32_t flags[4]; } u{};
+    int curModel = 0;
     for (auto* b : list) {
         Material* m = b->mat;
+        if (b->model != curModel) {
+            // brush entity: draw in its model space at its current transform
+            Xf xf;
+            bool visible = true;
+            if (b->model == 0) xf = Xf{};
+            else if (modelTransform) visible = modelTransform(b->model, xf);
+            else { auto it = spawnXf_.find(b->model); if (it != spawnXf_.end()) xf = it->second; }
+            if (!visible) continue;
+            curModel = b->model;
+            Vec3 n{clip.x, clip.y, clip.z};
+            Vec3 ln = xf.invRotate(n);
+            Vec4 lclip{ln.x, ln.y, ln.z, clip.w - dot(n, xf.o)};
+            rhi::PassUniforms mu = makePassUniforms(vp * xf.toMat4(), lclip, xf.invApply(eye), exposure, lights);
+            D.setUniforms(0, &mu, sizeof mu);
+        }
         if (translucentPass) { st.blend = m->additive ? rhi::Blend::Additive : rhi::Blend::Alpha; D.setState(st); }
         D.setTexture(0, m->base ? m->base : ms_->whiteTex());
         D.setTexture(1, m->base2 ? m->base2 : ms_->whiteTex());

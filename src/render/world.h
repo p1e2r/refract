@@ -1,6 +1,9 @@
 #pragma once
 #include "formats/bsp.h"
 #include "render/materials.h"
+#include "game/transform.h"
+#include <functional>
+#include <unordered_map>
 #include "formats/bsp_extra.h"
 #include <vector>
 
@@ -8,7 +11,7 @@ namespace rf {
 
 struct WorldVertex { float pos[3]; float uv[2]; float lm[2]; float nrm[3]; float alpha; float cube; };
 
-struct DrawBatch { Material* mat; int first, count; bool translucent; Vec3 center; };
+struct DrawBatch { Material* mat; int first, count; bool translucent; Vec3 center; int model = 0; };
 
 class WorldRenderer {
 public:
@@ -21,6 +24,9 @@ public:
     void draw(const Mat4& viewProj, Vec3 eye, Vec4 clip, bool translucentPass, const rhi::RenderState& base);
     void initShaders();
     float exposure = 1.0f;
+    // Brush entities (doors, platforms, func_brush): their faces are kept in model space and drawn at the transform
+    // this returns each frame. Return false to hide the model (disabled func_brush). Unset = drawn at spawn origin.
+    std::function<bool(int model, Xf& xf)> modelTransform;
     const std::vector<struct DynLight>* lights = nullptr;
     int faceCount() const { return (int)batches_.size(); }
     // average linear lightmap color per BSP face (flat layer); {0,0,0} if unlit / unknown
@@ -31,6 +37,7 @@ private:
     rhi::Shader* prog_ = nullptr;
     std::vector<DrawBatch> batches_;
     std::vector<Vec3> faceLight_;
+    std::unordered_map<int, Xf> spawnXf_;
     std::vector<Vec3> cubePos_;
     rhi::Texture* envTex_ = nullptr;
     MaterialSystem* ms_ = nullptr;

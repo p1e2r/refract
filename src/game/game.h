@@ -11,6 +11,7 @@
 #include "formats/bsp_extra.h"
 #include "formats/bsp_tree.h"
 #include "game/collision.h"
+#include "game/sim.h"
 #include <string>
 
 namespace rf {
@@ -79,6 +80,8 @@ public:
     bool firePortal(int which, Vec3 start, Vec3 dir);
     void addDebugProp(const std::string& model, Vec3 origin, Vec3 angles);   // testing aid
     const Bsp& bsp() const { return bsp_; }
+    const Collision& collision() const { return col_; }
+    Sim& sim() { return sim_; }
     const WorldRenderer& world() const { return world_; }
 
 private:
@@ -111,6 +114,8 @@ private:
     BspExtra extra_;
     BspTree tree_;
     std::vector<ModelInstance> staticProps_;
+    std::vector<ModelInstance> simInstances_;
+    void refreshSimInstances();
     struct ChangeLevelTrigger { Vec3 mins, maxs; std::string map, landmark; bool enabled = true; bool armed = false; };
     std::vector<ChangeLevelTrigger> changeLevels_;
     void buildChangeLevels();
@@ -118,6 +123,8 @@ private:
     void buildStaticProps();
     Vec3 sampleLight(Vec3 p) const;   // linear light below/around a point (from world faces)
     Collision col_;
+    Sim sim_;
+    bool lastUse_ = false;
     Mat4 proj_;
     rhi::Shader* portalProg_ = nullptr;
     rhi::Shader* fsProg_ = nullptr;

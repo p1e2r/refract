@@ -393,6 +393,10 @@ void runScript(Input& in) {
         if (cmd == "print") { Vec3 o = A.game->origin; RF_LOG("STATE map %s pos %.1f %.1f %.1f yaw %.1f pitch %.1f teleports %d blue %d orange %d",
             A.game->mapName.c_str(), o.x, o.y, o.z, A.game->yaw, A.game->pitch, A.game->teleports, A.game->portals[0].placed, A.game->portals[1].placed); continue; }
         if (cmd == "menu") { enterMenu(); return; }
+        if (cmd == "mover") { std::string n; ss >> n; float pos = -1; A.game->sim().moverPosition(n, pos); RF_LOG("MOVER %s %.2f", n.c_str(), pos); continue; }
+        if (cmd == "use") { in.use = true; return; }
+        if (cmd == "objs") { for (auto& o : A.game->sim().objects()) if (o.dynamic) RF_LOG("OBJ %s pos %.1f %.1f %.1f carried %d visible %d", o.classname.c_str(), o.xf.o.x, o.xf.o.y, o.xf.o.z, o.carried, o.visible); continue; }
+        if (cmd == "input") { std::string t, i, p; ss >> t >> i; std::getline(ss, p); A.game->sim().input(t, i, p.empty() ? "" : p.substr(1)); continue; }
         if (cmd == "con") { std::string rest; std::getline(ss, rest); consoleExec(rest.substr(rest.find_first_not_of(' ') == std::string::npos ? 0 : rest.find_first_not_of(' '))); continue; }
         if (cmd == "save") { std::string n; ss >> n; quickSave(n); continue; }
         if (cmd == "load") { std::string n; ss >> n; if (!loadSave(n)) RF_LOG("script: load %s failed", n.c_str()); return; }
