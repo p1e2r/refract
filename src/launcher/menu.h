@@ -18,6 +18,7 @@ struct MainMenu {
     // results of the last menuUI() call
     Action action = Action::None;
     std::string mapToPlay;
+    bool continuing = false;   // the PlayMap action came from CONTINUE
 
     // UI state
     bool showChapters = false, showSettings = false, confirmNewGame = false;

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 #include <map>
 
@@ -83,6 +84,27 @@ bool startMap(const std::string& name) {
     SDL_SetWindowRelativeMouseMode(A.win, A.script.empty());
     if (A.menuReady) A.menu.onMapStarted(name);
     A.menuBgLoaded = false;
+    return true;
+}
+
+std::string saveDir() { std::string d = A.prefDir + "saves/"; std::error_code ec; std::filesystem::create_directories(d, ec); return d; }
+std::string savePath(const std::string& name) { return saveDir() + name + ".sav"; }
+
+void quickSave(const std::string& name) {
+    if (A.game->saveState(savePath(name))) { A.game->lastMessage = name == "autosave" ? "Autosaved" : "Saved"; A.game->messageTime = 1.2f; }
+}
+// Load a save: loads its map, then restores the player/portals.
+bool loadSave(const std::string& name) {
+    std::string map, path = savePath(name);
+    if (!Game::readSaveMap(path, map)) return false;
+    std::string err;
+    if (!A.game->loadMap(map, err)) { RF_LOG("load save: %s", err.c_str()); return false; }
+    A.game->loadState(path);
+    A.screen = Screen::Playing;
+    SDL_SetWindowRelativeMouseMode(A.win, A.script.empty());
+    A.menuBgLoaded = false;
+    if (A.menuReady) A.menu.onMapStarted(map);
+    A.game->lastMessage = "Loaded"; A.game->messageTime = 1.2f;
     return true;
 }
 
@@ -277,6 +299,8 @@ void runScript(Input& in) {
         if (cmd == "print") { Vec3 o = A.game->origin; RF_LOG("STATE map %s pos %.1f %.1f %.1f yaw %.1f pitch %.1f teleports %d blue %d orange %d",
             A.game->mapName.c_str(), o.x, o.y, o.z, A.game->yaw, A.game->pitch, A.game->teleports, A.game->portals[0].placed, A.game->portals[1].placed); continue; }
         if (cmd == "menu") { enterMenu(); return; }
+        if (cmd == "save") { std::string n; ss >> n; quickSave(n); continue; }
+        if (cmd == "load") { std::string n; ss >> n; if (!loadSave(n)) RF_LOG("script: load %s failed", n.c_str()); return; }
         if (cmd == "quit") { A.running = false; return; }
     }
 }
@@ -412,6 +436,8 @@ int main(int argc, char** argv) {
                     if (e.key.key == SDLK_ESCAPE) { A.screen = Screen::Paused; SDL_SetWindowRelativeMouseMode(A.win, false); }
                     if (e.key.key == SDLK_F1) A.game->noclip = !A.game->noclip;
                     if (e.key.key == SDLK_F2) A.debugOverlay = !A.debugOverlay;
+                    if (e.key.key == SDLK_F6) quickSave("quick");
+                    if (e.key.key == SDLK_F9) loadSave("quick");
                 }
             } else if (A.screen == Screen::Paused && e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) {
                 A.screen = Screen::Playing; SDL_SetWindowRelativeMouseMode(A.win, true);
@@ -445,6 +471,7 @@ int main(int argc, char** argv) {
                     A.game->applyLandmark(lm, off);
                     A.game->velocity = vel; A.game->pitch = p; A.game->yaw = y;
                     if (A.menuReady) A.menu.onLevelChange(from, to);
+                    quickSave("autosave");
                 } else A.game->pendingLevel.clear();
             }
         } else if (A.screen == Screen::Menu && A.menuBgLoaded) {
@@ -466,7 +493,20 @@ int main(int argc, char** argv) {
         else if (A.screen == Screen::Menu) {
             A.menu.draw(frame, settingsUI);
             switch (A.menu.action) {
-                case MainMenu::Action::PlayMap: requestMap(A.menu.mapToPlay); break;
+                case MainMenu::Action::PlayMap: {
+                    // "Continue" resumes the newest save on that map when there is one
+                    std::string best; std::filesystem::file_time_type bt{};
+                    for (const char* n : {"quick", "autosave"}) {
+                        std::string m, p = savePath(n); std::error_code ec;
+                        if (Game::readSaveMap(p, m) && m == A.menu.mapToPlay && A.menu.progress.data.lastMap == m) {
+                            auto t = std::filesystem::last_write_time(p, ec);
+                            if (!ec && (best.empty() || t > bt)) { best = n; bt = t; }
+                        }
+                    }
+                    if (!best.empty() && A.menu.action == MainMenu::Action::PlayMap && A.menu.continuing) loadSave(best);
+                    else requestMap(A.menu.mapToPlay);
+                    break;
+                }
                 case MainMenu::Action::OpenGameFiles: A.game->unload(); A.menuBgLoaded = false; A.screen = Screen::Launcher; break;
                 case MainMenu::Action::Quit: A.running = false; break;
                 default: break;

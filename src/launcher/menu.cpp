@@ -36,6 +36,7 @@ static const ChapterInfo* chapterByNumber(const std::vector<ChapterInfo>& cs, in
 
 void MainMenu::draw(float dt, const std::function<void()>& settingsUI) {
     action = Action::None;
+    continuing = false;
     fade = std::min(1.f, fade + dt * 1.5f);
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
@@ -66,7 +67,7 @@ void MainMenu::draw(float dt, const std::function<void()>& settingsUI) {
     auto item = [&](const char* label) { return ImGui::Button(label, {360, 0}); };
 
     if (phase == MenuPhase::InProgress && !progress.data.lastMap.empty()) {
-        if (item("CONTINUE")) { action = Action::PlayMap; mapToPlay = progress.data.lastMap; }
+        if (item("CONTINUE")) { action = Action::PlayMap; mapToPlay = progress.data.lastMap; continuing = true; }
     }
     if (item(phase == MenuPhase::Fresh ? "NEW GAME" : "NEW GAME...")) {
         if (phase == MenuPhase::Fresh) { const ChapterInfo* c = chapterByNumber(chapters, 1); if (c) { action = Action::PlayMap; mapToPlay = c->startMap; } }

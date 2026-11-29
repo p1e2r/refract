@@ -68,6 +68,11 @@ public:
     Vec3 landmarkOffset;
     void applyLandmark(const std::string& landmark, Vec3 offset);
 
+    // Save games (player + portals for now; entity/physics state will be added with the Sim).
+    bool saveState(const std::string& path) const;
+    static bool readSaveMap(const std::string& path, std::string& map);   // which map a save belongs to
+    bool loadState(const std::string& path);                             // call after loadMap(map)
+
     Vec3 eye() const { return origin + Vec3{0, 0, ducked ? 28.f : 64.f}; }
     Vec3 hullMins() const { return {-16, -16, 0}; }
     Vec3 hullMaxs() const { return {16, 16, ducked ? 36.f : 72.f}; }

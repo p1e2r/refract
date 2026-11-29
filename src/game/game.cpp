@@ -7,6 +7,7 @@
 #include "core/log.h"
 #include <cmath>
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 
 namespace rf {
@@ -705,6 +706,70 @@ void Game::applyLandmark(const std::string& landmark, Vec3 offset) {
             for (int i = 0; i < 32 && traceHull(origin, origin).startSolid; i++) origin.z += 2;
             return;
         }
+}
+
+} // namespace rf
+
+namespace rf {
+
+static void putV(std::ostream& o, const char* k, Vec3 v) { o << k << ' ' << v.x << ' ' << v.y << ' ' << v.z << '\n'; }
+
+bool Game::saveState(const std::string& path) const {
+    if (!loaded_) return false;
+    std::string tmp = path + ".tmp";
+    {
+        std::ofstream o(tmp);
+        if (!o) return false;
+        o.precision(9);
+        o << "refract_save 1\nmap " << mapName << '\n';
+        putV(o, "origin", origin); putV(o, "velocity", velocity);
+        o << "angles " << pitch << ' ' << yaw << ' ' << roll << '\n';
+        o << "ducked " << (ducked ? 1 : 0) << "\nnoclip " << (noclip ? 1 : 0) << "\nteleports " << teleports << '\n';
+        for (int i = 0; i < 2; i++) {
+            const Portal& p = portals[i];
+            o << "portal " << i << ' ' << (p.placed ? 1 : 0) << ' '
+              << p.o.x << ' ' << p.o.y << ' ' << p.o.z << ' ' << p.f.x << ' ' << p.f.y << ' ' << p.f.z << ' '
+              << p.l.x << ' ' << p.l.y << ' ' << p.l.z << ' ' << p.u.x << ' ' << p.u.y << ' ' << p.u.z << '\n';
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) { std::filesystem::remove(path, ec); std::filesystem::rename(tmp, path, ec); }
+    return !ec;
+}
+
+bool Game::readSaveMap(const std::string& path, std::string& map) {
+    std::ifstream f(path); std::string k;
+    if (!(f >> k) || k != "refract_save") return false;
+    int ver; f >> ver;
+    while (f >> k) { if (k == "map") { f >> map; return true; } std::string rest; std::getline(f, rest); }
+    return false;
+}
+
+bool Game::loadState(const std::string& path) {
+    std::ifstream f(path); std::string k;
+    if (!loaded_ || !(f >> k) || k != "refract_save") return false;
+    int ver; f >> ver;
+    while (f >> k) {
+        if (k == "map") { std::string m; f >> m; if (m != mapName) return false; }
+        else if (k == "origin") f >> origin.x >> origin.y >> origin.z;
+        else if (k == "velocity") f >> velocity.x >> velocity.y >> velocity.z;
+        else if (k == "angles") f >> pitch >> yaw >> roll;
+        else if (k == "ducked") { int v; f >> v; ducked = v; }
+        else if (k == "noclip") { int v; f >> v; noclip = v; }
+        else if (k == "teleports") f >> teleports;
+        else if (k == "portal") {
+            int i, placed; f >> i >> placed;
+            Portal tmp;
+            f >> tmp.o.x >> tmp.o.y >> tmp.o.z >> tmp.f.x >> tmp.f.y >> tmp.f.z >> tmp.l.x >> tmp.l.y >> tmp.l.z >> tmp.u.x >> tmp.u.y >> tmp.u.z;
+            if (i == 0 || i == 1) {
+                Portal& p = portals[i];
+                p.placed = placed; p.o = tmp.o; p.f = tmp.f; p.l = tmp.l; p.u = tmp.u; p.open = placed ? 1.f : 0.f;
+            }
+        } else { std::string rest; std::getline(f, rest); }
+    }
+    onGround = false;
+    return true;
 }
 
 } // namespace rf
