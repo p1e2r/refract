@@ -14,7 +14,8 @@ enum Fmt {
     F_IA88 = 6, F_A8 = 8, F_RGB888_BS = 9, F_BGR888_BS = 10, F_ARGB8888 = 11,
     F_BGRA8888 = 12, F_DXT1 = 13, F_DXT3 = 14, F_DXT5 = 15, F_BGRX8888 = 16,
     F_BGR565 = 17, F_BGRX5551 = 18, F_BGRA4444 = 19, F_DXT1_A = 20, F_BGRA5551 = 21,
-    F_UV88 = 22, F_UVWQ8888 = 23, F_RGBA16F = 24, F_RGBA16 = 25
+    F_UV88 = 22, F_UVWQ8888 = 23, F_RGBA16F = 24, F_RGBA16 = 25,
+    F_ATI2N = 34, F_ATI1N = 35   // BC5 (two-channel normal maps) / BC4 (single channel)
 };
 
 uint32_t rd32(const uint8_t* p) {
@@ -22,7 +23,40 @@ uint32_t rd32(const uint8_t* p) {
 }
 uint32_t rd16(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8); }
 
+// One 8-byte single-channel block (BC4 / the alpha half of DXT5) -> 16 values, row-major.
+void decodeBc4Block(const uint8_t* b, uint8_t out[16]) {
+    uint8_t pal[8];
+    pal[0] = b[0]; pal[1] = b[1];
+    if (pal[0] > pal[1]) for (int i = 1; i < 7; i++) pal[i + 1] = uint8_t(((7 - i) * pal[0] + i * pal[1]) / 7);
+    else { for (int i = 1; i < 5; i++) pal[i + 1] = uint8_t(((5 - i) * pal[0] + i * pal[1]) / 5); pal[6] = 0; pal[7] = 255; }
+    uint64_t bits = 0;
+    for (int i = 0; i < 6; i++) bits |= uint64_t(b[2 + i]) << (8 * i);
+    for (int i = 0; i < 16; i++) out[i] = pal[(bits >> (3 * i)) & 7];
+}
+
+// BC4 -> gray RGBA, BC5 -> normal map RGBA with Z reconstructed (x,y in red/green).
+void decodeBc45(bool two, const uint8_t* src, uint32_t w, uint32_t h, uint8_t* o) {
+    uint32_t bw = std::max<uint32_t>(1, (w + 3) / 4), bh = std::max<uint32_t>(1, (h + 3) / 4);
+    for (uint32_t by = 0; by < bh; by++) for (uint32_t bx = 0; bx < bw; bx++) {
+        const uint8_t* blk = src + (size_t(by) * bw + bx) * (two ? 16 : 8);
+        uint8_t c0[16], c1[16];
+        decodeBc4Block(blk, c0);
+        if (two) decodeBc4Block(blk + 8, c1);
+        for (int py = 0; py < 4; py++) for (int px = 0; px < 4; px++) {
+            uint32_t x = bx * 4 + px, y = by * 4 + py;
+            if (x >= w || y >= h) continue;
+            uint8_t* d = o + (size_t(y) * w + x) * 4;
+            int i = py * 4 + px;
+            if (!two) { d[0] = d[1] = d[2] = c0[i]; d[3] = 255; continue; }
+            float nx = c0[i] / 127.5f - 1.f, ny = c1[i] / 127.5f - 1.f;
+            float nz = std::sqrt(std::max(0.f, 1.f - nx * nx - ny * ny));
+            d[0] = c0[i]; d[1] = c1[i]; d[2] = uint8_t(std::lround((nz * 0.5f + 0.5f) * 255.f)); d[3] = 255;
+        }
+    }
+}
+
 bool isDxt(int f) { return f == F_DXT1 || f == F_DXT3 || f == F_DXT5 || f == F_DXT1_A; }
+bool isBc45(int f) { return f == F_ATI1N || f == F_ATI2N; }
 
 // Returns bytes per pixel for uncompressed formats, 0 if unknown/compressed.
 int bpp(int f) {
@@ -38,13 +72,13 @@ int bpp(int f) {
     }
 }
 
-bool knownFormat(int f) { return isDxt(f) || bpp(f) != 0; }
+bool knownFormat(int f) { return isDxt(f) || isBc45(f) || bpp(f) != 0; }
 
 // Returns size in bytes of one image; 0 on unknown format.
 uint64_t imageSize(int f, uint32_t w, uint32_t h) {
-    if (isDxt(f)) {
+    if (isDxt(f) || isBc45(f)) {
         uint64_t bw = std::max<uint32_t>(1, (w + 3) / 4), bh = std::max<uint32_t>(1, (h + 3) / 4);
-        uint64_t bs = (f == F_DXT1 || f == F_DXT1_A) ? 8 : 16;
+        uint64_t bs = (f == F_DXT1 || f == F_DXT1_A || f == F_ATI1N) ? 8 : 16;
         return bw * bh * bs;
     }
     return uint64_t(w) * h * uint64_t(bpp(f));
@@ -295,7 +329,10 @@ std::optional<VtfImage> loadVtfFace(const uint8_t* data, size_t size, int face, 
         const uint8_t* src = data + faceOff;
         TexMip m;
         m.width = int(mw); m.height = int(mh);
-        if (isDxt(fmt)) {
+        if (isBc45(fmt)) {
+            m.data.assign(size_t(mw) * mh * 4, 0);
+            decodeBc45(fmt == F_ATI2N, src, mw, mh, m.data.data());
+        } else if (isDxt(fmt)) {
             if (!forceRGBA) {
                 m.data.assign(src, src + sizes[l]);
             } else {
