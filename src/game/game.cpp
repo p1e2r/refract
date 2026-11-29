@@ -62,6 +62,7 @@ bool Game::loadMap(const std::string& name, std::string& err) {
         if (!loadBspExtra(*data, extra_, e2)) RF_LOG("bsp extra: %s", e2.c_str());
     }
     world_.loadCubemaps(extra_, vfs_, name);
+    sky_.load(ms_, bsp_.entities.empty() ? std::string() : bsp_.entities[0].get("skyname"));
     world_.build(bsp_, ms_);
     col_.build(bsp_);
     {
@@ -444,6 +445,7 @@ void Game::initRender() {
     world_.initShaders();
     models_.init();
     overlays_.init();
+    sky_.init();
     portalProg_ = compileProgram(kPortalVS, kPortalFS, "portal");
     fsProg_ = compileProgram(kFsVS, kFsFS, "fullscreen");
     glGenVertexArrays(1, &portalVao_); glBindVertexArray(portalVao_);
@@ -506,6 +508,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     const int maxDepth = settings ? std::clamp(settings->portalDepth, 1, 8) : 4;
     glStencilFunc(GL_EQUAL, level, 0xFF);
     glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    sky_.draw(proj_, f, l, u);
     world_.draw(vp, eyeP, clip, false);
     {
         float ex = 1.f;

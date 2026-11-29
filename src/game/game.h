@@ -6,6 +6,7 @@
 #include "render/models.h"
 #include "render/overlays.h"
 #include "render/post.h"
+#include "render/sky.h"
 #include "formats/bsp_extra.h"
 #include "game/collision.h"
 #include <string>
@@ -89,6 +90,7 @@ private:
     WorldRenderer world_;
     ModelRenderer models_;
     PostFX post_;
+    SkyRenderer sky_;
     float lastRenderTime_ = 0;
     void renderScene(int w, int h);
     OverlayRenderer overlays_;
