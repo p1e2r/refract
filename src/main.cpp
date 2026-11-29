@@ -230,11 +230,34 @@ void launcherUI() {
     ImGui::InputTextWithHint("##filter", "Filter (e.g. sp_a1, mp_coop)", A.filter, sizeof A.filter);
     ImGui::BeginChild("maplist", {0, -48}, ImGuiChildFlags_Borders);
     std::string flt = A.filter; for (auto& c : flt) c = (char)std::tolower((unsigned char)c);
+    if (!A.menuReady && !A.gameRoot.empty()) { A.menu.init(A.vfs, A.prefDir); A.menuReady = true; }
+    // group: single-player by chapter (names from the install), co-op, workshop, other
+    std::map<std::string, std::vector<int>> groups;   // key sorts the groups
     for (int i = 0; i < (int)A.maps.size(); i++) {
-        if (!flt.empty() && A.maps[i].find(flt) == std::string::npos) continue;
-        if (ImGui::Selectable(A.maps[i].c_str(), A.selected == i, ImGuiSelectableFlags_AllowDoubleClick)) {
-            A.selected = i;
-            if (ImGui::IsMouseDoubleClicked(0)) requestMap(A.maps[i]);
+        const std::string& m = A.maps[i];
+        if (!flt.empty() && m.find(flt) == std::string::npos) continue;
+        std::string key;
+        if (m.rfind("sp_", 0) == 0) {
+            int ch = A.menuReady ? A.menu.progress.chapterOf(m) : 0;
+            const ChapterInfo* info = nullptr;
+            for (auto& c : A.menu.chapters) if (c.number == ch) info = &c;
+            char k[16]; std::snprintf(k, sizeof k, "1_%03d", ch);
+            key = std::string(k) + "|" + (info ? info->title + (info->subtitle.empty() ? "" : " - " + info->subtitle) : std::string("Single-player"));
+        } else if (m.rfind("mp_", 0) == 0) key = "2_|Co-op";
+        else if (m.rfind("workshop/", 0) == 0) key = "3_|Workshop";
+        else key = "4_|Other";
+        groups[key].push_back(i);
+    }
+    for (auto& [key, idx] : groups) {
+        std::string label = key.substr(key.find('|') + 1) + "  (" + std::to_string(idx.size()) + ")##" + key;
+        if (!ImGui::CollapsingHeader(label.c_str(), flt.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) continue;
+        for (int i : idx) {
+            ImGui::Indent(8);
+            if (ImGui::Selectable(A.maps[i].c_str(), A.selected == i, ImGuiSelectableFlags_AllowDoubleClick)) {
+                A.selected = i;
+                if (ImGui::IsMouseDoubleClicked(0)) requestMap(A.maps[i]);
+            }
+            ImGui::Unindent(8);
         }
     }
     if (A.maps.empty()) ImGui::TextDisabled("Maps appear here after importing your game files.");
