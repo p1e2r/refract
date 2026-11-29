@@ -1,0 +1,91 @@
+#pragma once
+#include "core/vfs.h"
+#include "formats/bsp.h"
+#include "render/materials.h"
+#include "render/world.h"
+#include "game/collision.h"
+#include <string>
+
+namespace rf {
+
+struct Settings {
+    float fov = 90.f;              // horizontal at 4:3, Source-style
+    float sensitivity = 2.5f;
+    int portalDepth = 4;           // recursion levels
+    bool fullscreen = false;
+    bool vsync = true;
+    int maxTexDim = 1024;
+    float exposure = 1.0f;
+    void load(const std::string& path);
+    void save(const std::string& path) const;
+};
+
+struct Portal {
+    bool placed = false;
+    Vec3 o, f, l, u;               // origin, forward (out of surface), left, up
+    float open = 0.f;              // open animation 0..1
+    Vec3 color;
+};
+
+struct Input {
+    bool fwd = false, back = false, left = false, right = false, jump = false, duck = false, use = false;
+    float mouseDX = 0, mouseDY = 0;
+    bool fireBlue = false, fireOrange = false;
+};
+
+class Game {
+public:
+    Game(Vfs& vfs, MaterialSystem& ms) : vfs_(vfs), ms_(ms) {}
+    bool loadMap(const std::string& name, std::string& err);   // name without "maps/" and ".bsp"
+    void unload();
+    void tick(const Input& in, float dt);
+    void render(int w, int h);
+    void initRender();
+
+    Settings* settings = nullptr;
+    bool noclip = false;
+    std::string mapName;
+    std::string lastMessage; float messageTime = 0;
+
+    // player
+    Vec3 origin, velocity;
+    float pitch = 0, yaw = 0, roll = 0;
+    bool onGround = false, ducked = false;
+    Portal portals[2];
+    int teleports = 0;
+
+    Vec3 eye() const { return origin + Vec3{0, 0, ducked ? 28.f : 64.f}; }
+    Vec3 hullMins() const { return {-16, -16, 0}; }
+    Vec3 hullMaxs() const { return {16, 16, ducked ? 36.f : 72.f}; }
+    bool firePortal(int which, Vec3 start, Vec3 dir);
+    const Bsp& bsp() const { return bsp_; }
+    const WorldRenderer& world() const { return world_; }
+
+private:
+    void move(const Input& in, float dt);
+    void slideMove(float dt);
+    bool stepMove(float dt);
+    void categorize();
+    void checkTeleport(Vec3 prevCenter);
+    Trace traceHull(Vec3 s, Vec3 e) const;
+    bool skipForPortal(int brush, Vec3 s, Vec3 e, Vec3 mins, Vec3 maxs) const;
+    bool fitPortal(int which, Vec3& o, Vec3 f, Vec3 l, Vec3 u, const BspPlane& plane);
+    bool surfacePortalable(const Trace& t) const;
+    int faceTexinfoAt(Vec3 p, Vec3 n) const;
+
+    void renderLevel(const Mat4& vp, Vec3 eye, Vec3 f, Vec3 l, Vec3 u, Vec4 clip, int level, int fromPortal);
+    void drawPortalMesh(int which, const Mat4& vp, Vec4 clip, bool tube, float r, float g, float b, float a, bool rim);
+    void fullscreen(float r, float g, float b, float a, bool farDepth);
+
+    Vfs& vfs_;
+    MaterialSystem& ms_;
+    Bsp bsp_;
+    WorldRenderer world_;
+    Collision col_;
+    Mat4 proj_;
+    unsigned portalProg_ = 0, portalVao_ = 0, portalVbo_ = 0, fsProg_ = 0, fsVao_ = 0;
+    float time_ = 0;
+    bool loaded_ = false;
+};
+
+} // namespace rf

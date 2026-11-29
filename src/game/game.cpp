@@ -1,0 +1,584 @@
+#include <cctype>
+#include <cstdlib>
+#include <string>
+#include <vector>
+#include "game/game.h"
+#include "render/gl.h"
+#include "core/log.h"
+#include <cmath>
+#include <fstream>
+#include <sstream>
+
+namespace rf {
+
+// ---------------------------------------------------------------- settings
+void Settings::load(const std::string& path) {
+    std::ifstream f(path); std::string k; float v;
+    while (f >> k >> v) {
+        if (k == "fov") fov = v; else if (k == "sensitivity") sensitivity = v;
+        else if (k == "portal_depth") portalDepth = (int)v; else if (k == "fullscreen") fullscreen = v != 0;
+        else if (k == "vsync") vsync = v != 0; else if (k == "max_tex") maxTexDim = (int)v;
+        else if (k == "exposure") exposure = v;
+    }
+}
+void Settings::save(const std::string& path) const {
+    std::ofstream f(path);
+    f << "fov " << fov << "\nsensitivity " << sensitivity << "\nportal_depth " << portalDepth << "\nfullscreen " << fullscreen
+      << "\nvsync " << vsync << "\nmax_tex " << maxTexDim << "\nexposure " << exposure << "\n";
+}
+
+// ---------------------------------------------------------------- constants (Source-like units: inches)
+static constexpr float kGravity = 600.f, kMaxSpeed = 175.f, kDuckSpeed = 63.f, kAccel = 10.f, kAirAccel = 10.f,
+    kAirCap = 30.f, kFriction = 4.f, kStopSpeed = 100.f, kJumpSpeed = 232.f, kStepSize = 18.f, kNoclipSpeed = 600.f,
+    kMaxVel = 3500.f;
+static constexpr float kPortalHW = 32.f, kPortalHH = 56.f;
+
+static Vec3 portalPoint(const Portal& a, const Portal& b, Vec3 p) {
+    Vec3 d = p - a.o;
+    float x = dot(d, a.f), y = dot(d, a.l), z = dot(d, a.u);
+    return b.o + b.f * (-x) + b.l * (-y) + b.u * z;
+}
+static Vec3 portalDir(const Portal& a, const Portal& b, Vec3 d) {
+    float x = dot(d, a.f), y = dot(d, a.l), z = dot(d, a.u);
+    return b.f * (-x) + b.l * (-y) + b.u * z;
+}
+
+// ---------------------------------------------------------------- loading
+bool Game::loadMap(const std::string& name, std::string& err) {
+    unload();
+    auto data = vfs_.read("maps/" + name + ".bsp");
+    if (!data) { err = "maps/" + name + ".bsp not found in your game files"; return false; }
+    if (!loadBsp(*data, bsp_, err)) return false;
+    vfs_.removeTag("pakfile");
+    if (!bsp_.pakfile.empty()) {
+        auto m = mountZipMemory(bsp_.pakfile);
+        if (m) vfs_.addFront(std::move(m), "pakfile");
+    }
+    ms_.clear(); ms_.init();
+    ms_.maxTexDim = settings ? settings->maxTexDim : 1024;
+    world_.build(bsp_, ms_);
+    col_.build(bsp_);
+    mapName = name;
+    // spawn
+    origin = {0, 0, 0}; yaw = 0; pitch = 0;
+    for (auto& e : bsp_.entities) {
+        std::string c = e.get("classname");
+        if (c == "info_player_start" || c == "info_player_teamspawn" || c == "info_coop_spawn") {
+            origin = e.vec("origin"); Vec3 a = e.vec("angles"); pitch = a.x; yaw = a.y; break;
+        }
+    }
+    // nudge out of the floor if needed
+    for (int i = 0; i < 32; i++) {
+        Trace t = traceHull(origin, origin);
+        if (!t.startSolid) break;
+        origin.z += 2;
+    }
+    velocity = {};
+    portals[0] = {}; portals[1] = {};
+    portals[0].color = {0.25f, 0.6f, 1.f};
+    portals[1].color = {1.f, 0.55f, 0.1f};
+    loaded_ = true;
+    return true;
+}
+
+void Game::unload() {
+    world_.destroy();
+    bsp_ = Bsp{};
+    loaded_ = false;
+}
+
+// ---------------------------------------------------------------- collision helpers
+bool Game::skipForPortal(int brush, Vec3 s, Vec3 e, Vec3 mins, Vec3 maxs) const {
+    if (!(portals[0].placed && portals[1].placed)) return false;
+    const BspBrush& br = bsp_.brushes[brush];
+    Vec3 c = s + (mins + maxs) * 0.5f;
+    for (const Portal& p : portals) {
+        float depth = dot(c - p.o, p.f);
+        if (depth < -96.f || depth > 72.f) continue;
+        float y = dot(c - p.o, p.l), z = dot(c - p.o, p.u);
+        float ey = y / (kPortalHW + 4.f), ez = z / (kPortalHH + 4.f);
+        if (ey * ey + ez * ez > 1.f) continue;
+        // is this brush part of the surface the portal sits on (or directly behind it)?
+        for (int k = 0; k < br.numSides; k++) {
+            const BspPlane& pl = bsp_.planes[bsp_.brushSides[br.firstSide + k].plane];
+            if (dot(pl.n, p.f) > 0.99f && std::fabs(pl.d - dot(p.f, p.o)) < 2.f) return true;
+        }
+        // brushes behind the portal surface (thick walls) inside the portal tube
+        const auto& bx = col_.boxes[brush];
+        Vec3 bc = (bx.mins + bx.maxs) * 0.5f;
+        if (dot(bc - p.o, p.f) < 0) {
+            float by = dot(c - p.o, p.l), bz = dot(c - p.o, p.u); (void)by; (void)bz;
+            // only if the brush spans the portal center line
+            Vec3 probe = p.o - p.f * 8.f;
+            if (probe.x >= bx.mins.x - 1 && probe.x <= bx.maxs.x + 1 && probe.y >= bx.mins.y - 1 && probe.y <= bx.maxs.y + 1 &&
+                probe.z >= bx.mins.z - 1 && probe.z <= bx.maxs.z + 1) return true;
+        }
+    }
+    return false;
+}
+
+Trace Game::traceHull(Vec3 s, Vec3 e) const {
+    Vec3 mn = hullMins(), mx = hullMaxs();
+    return col_.trace(s, e, mn, mx, MASK_PLAYERSOLID, [&](int b, const Vec3& ss, const Vec3& ee) { return skipForPortal(b, ss, ee, mn, mx); });
+}
+
+// ---------------------------------------------------------------- movement
+static Vec3 clipVelocity(Vec3 v, Vec3 n, float overbounce) {
+    float b = dot(v, n) * overbounce;
+    Vec3 o = v - n * b;
+    for (int i = 0; i < 3; i++) if (std::fabs(o[i]) < 0.003f) o[i] = 0;
+    float adj = dot(o, n); if (adj < 0) o -= n * adj;
+    return o;
+}
+
+void Game::slideMove(float dt) {
+    Vec3 planes[5]; int np = 0;
+    Vec3 orig = velocity;
+    float left = dt;
+    for (int bump = 0; bump < 4; bump++) {
+        if (length(velocity) < 1e-4f) break;
+        Vec3 end = origin + velocity * left;
+        Trace t = traceHull(origin, end);
+        if (t.allSolid) { velocity = {}; return; }
+        if (t.fraction > 0) { origin = t.end; np = 0; }
+        if (t.fraction == 1) break;
+        left -= left * t.fraction;
+        if (np >= 5) { velocity = {}; break; }
+        planes[np++] = t.normal;
+        // find a velocity that slides along all planes
+        int i;
+        for (i = 0; i < np; i++) {
+            velocity = clipVelocity(orig, planes[i], 1.0f);
+            int j; for (j = 0; j < np; j++) if (j != i && dot(velocity, planes[j]) < 0) break;
+            if (j == np) break;
+        }
+        if (i == np) {
+            if (np != 2) { velocity = {}; break; }
+            Vec3 dir = normalize(cross(planes[0], planes[1]));
+            velocity = dir * dot(dir, velocity);
+        }
+        if (dot(velocity, orig) <= 0) { velocity = {}; break; }
+        orig = velocity;
+    }
+}
+
+bool Game::stepMove(float dt) {
+    Vec3 o0 = origin, v0 = velocity;
+    slideMove(dt);
+    Vec3 downPos = origin, downVel = velocity;
+    // try stepping up
+    origin = o0; velocity = v0;
+    Trace up = traceHull(origin, origin + Vec3{0, 0, kStepSize});
+    if (!up.allSolid) origin = up.end;
+    slideMove(dt);
+    Trace dn = traceHull(origin, origin - Vec3{0, 0, kStepSize + 1});
+    if (dn.fraction < 1 && dn.normal.z < 0.7f) { origin = downPos; velocity = downVel; return false; }
+    if (!dn.allSolid) origin = dn.end;
+    float d1 = (downPos.x - o0.x) * (downPos.x - o0.x) + (downPos.y - o0.y) * (downPos.y - o0.y);
+    float d2 = (origin.x - o0.x) * (origin.x - o0.x) + (origin.y - o0.y) * (origin.y - o0.y);
+    if (d1 > d2) { origin = downPos; velocity = downVel; }
+    else velocity.z = downVel.z;
+    return true;
+}
+
+void Game::categorize() {
+    if (velocity.z > 140.f) { onGround = false; return; }
+    Trace t = traceHull(origin, origin - Vec3{0, 0, 2});
+    onGround = t.fraction < 1 && t.normal.z >= 0.7f;
+    if (onGround && t.fraction > 0) origin = t.end;
+}
+
+void Game::move(const Input& in, float dt) {
+    Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
+    float fm = (in.fwd ? 1.f : 0.f) - (in.back ? 1.f : 0.f);
+    float sm = (in.left ? 1.f : 0.f) - (in.right ? 1.f : 0.f);
+
+    if (noclip) {
+        Vec3 wish = f * fm + l * sm + Vec3{0, 0, (in.jump ? 1.f : 0.f) - (in.duck ? 1.f : 0.f)};
+        velocity = normalize(wish) * kNoclipSpeed;
+        origin += velocity * dt;
+        return;
+    }
+
+    // duck
+    if (in.duck && !ducked) { ducked = true; if (!onGround) origin.z += 36; }
+    else if (!in.duck && ducked) {
+        // try to stand
+        Vec3 test = onGround ? origin : origin - Vec3{0, 0, 36};
+        Vec3 mn = {-16, -16, 0}, mx = {16, 16, 72};
+        Trace t = col_.trace(test, test, mn, mx, MASK_PLAYERSOLID, [&](int b, const Vec3& s, const Vec3& e) { return skipForPortal(b, s, e, mn, mx); });
+        if (!t.startSolid) { ducked = false; origin = test; }
+    }
+
+    Vec3 fh = normalize(Vec3{f.x, f.y, 0}), lh = normalize(Vec3{l.x, l.y, 0});
+    Vec3 wish = fh * fm + lh * sm;
+    float wishSpeed = std::min(1.f, length(wish)) * (ducked ? kDuckSpeed : kMaxSpeed);
+    Vec3 wishDir = normalize(wish);
+
+    if (onGround) {
+        // friction
+        float sp = length(Vec3{velocity.x, velocity.y, 0});
+        if (sp > 0.1f) {
+            float drop = std::max(sp, kStopSpeed) * kFriction * dt;
+            float ns = std::max(0.f, sp - drop) / sp;
+            velocity.x *= ns; velocity.y *= ns;
+        }
+        if (in.jump) { velocity.z = kJumpSpeed; onGround = false; }
+    }
+    auto accelerate = [&](float accel, float cap) {
+        float ws = std::min(wishSpeed, cap);
+        float cur = dot(velocity, wishDir);
+        float add = ws - cur;
+        if (add <= 0) return;
+        float as = std::min(accel * dt * wishSpeed, add);
+        velocity += wishDir * as;
+    };
+    if (onGround) accelerate(kAccel, 1e9f);
+    else accelerate(kAirAccel, kAirCap);
+
+    if (!onGround) velocity.z -= kGravity * dt * 0.5f;
+    for (int i = 0; i < 3; i++) velocity[i] = std::clamp(velocity[i], -kMaxVel, kMaxVel);
+
+    if (onGround) { velocity.z = 0; stepMove(dt); }
+    else slideMove(dt);
+
+    categorize();
+    if (!onGround) velocity.z -= kGravity * dt * 0.5f;
+    else if (velocity.z < 0) velocity.z = 0;
+}
+
+void Game::checkTeleport(Vec3 prevCenter) {
+    if (!(portals[0].placed && portals[1].placed)) return;
+    Vec3 c = origin + (hullMins() + hullMaxs()) * 0.5f;
+    for (int i = 0; i < 2; i++) {
+        const Portal& a = portals[i]; const Portal& b = portals[1 - i];
+        float d0 = dot(prevCenter - a.o, a.f), d1 = dot(c - a.o, a.f);
+        if (!(d0 >= 0 && d1 < 0)) continue;
+        float t = d0 / (d0 - d1);
+        Vec3 hit = lerp(prevCenter, c, t);
+        float y = dot(hit - a.o, a.l) / (kPortalHW + 6.f), z = dot(hit - a.o, a.u) / (kPortalHH + 6.f);
+        if (y * y + z * z > 1.f) continue;
+
+        Vec3 nc = portalPoint(a, b, c);
+        Vec3 nv = portalDir(a, b, velocity);
+        Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
+        Vec3 nf = portalDir(a, b, f), nu = portalDir(a, b, u);
+        // keep the player upright: derive yaw/pitch from new forward
+        if (std::fabs(nf.z) > 0.999f) nf = normalize(nf * 0.99f + nu * 0.01f);
+        pitch = rad2deg(-std::asin(std::clamp(nf.z, -1.f, 1.f)));
+        yaw = rad2deg(std::atan2(nf.y, nf.x));
+        // leaving a floor/ceiling portal: Portal games pop you out with at least some speed
+        if (b.f.z > 0.7f) { float out = dot(nv, b.f); if (out < 200.f) nv += b.f * (200.f - out); }
+        // place new hull center at exit, then make sure it's out of the wall
+        Vec3 half = (hullMins() + hullMaxs()) * 0.5f;
+        origin = nc - half + b.f * 1.f;
+        for (int k = 0; k < 48; k++) {
+            if (!traceHull(origin, origin).startSolid) break;
+            origin += b.f * 2.f;
+        }
+        velocity = nv;
+        onGround = false;
+        teleports++;
+        return;
+    }
+}
+
+void Game::tick(const Input& in, float dt) {
+    if (!loaded_) return;
+    time_ += dt;
+    float sens = settings ? settings->sensitivity : 2.5f;
+    yaw -= in.mouseDX * 0.022f * sens;
+    pitch += in.mouseDY * 0.022f * sens;
+    pitch = std::clamp(pitch, -89.f, 89.f);
+    roll *= std::max(0.f, 1.f - dt * 6.f);
+    if (yaw > 180) yaw -= 360;
+    if (yaw < -180) yaw += 360;
+
+    Vec3 prevC = origin + (hullMins() + hullMaxs()) * 0.5f;
+    move(in, dt);
+    if (!noclip) checkTeleport(prevC);
+
+    Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
+    if (in.fireBlue) firePortal(0, eye(), f);
+    if (in.fireOrange) firePortal(1, eye(), f);
+    for (auto& p : portals) if (p.placed) p.open = std::min(1.f, p.open + dt * 4.f);
+    if (messageTime > 0) messageTime -= dt;
+}
+
+// ---------------------------------------------------------------- portal placement
+// Texinfo of the visible world face that contains point p on a plane with normal n (or -1).
+int Game::faceTexinfoAt(Vec3 p, Vec3 n) const {
+    for (const BspFace& f : bsp_.faces) {
+        if (f.plane >= bsp_.planes.size() || f.dispinfo >= 0) continue;
+        Vec3 fn = bsp_.planes[f.plane].n; float fd = bsp_.planes[f.plane].d;
+        if (f.side) { fn = -fn; fd = -fd; }
+        if (dot(fn, n) < 0.99f || std::fabs(dot(fn, p) - fd) > 1.5f) continue;
+        // point in convex polygon
+        bool inside = true; int cnt = 0; Vec3 prev{}, first{};
+        auto vtx = [&](int i) { int e = bsp_.surfedges[f.firstEdge + i]; int ei = std::abs(e);
+            return bsp_.verts[e >= 0 ? bsp_.edges[ei][0] : bsp_.edges[ei][1]]; };
+        for (int i = 0; i < f.numEdges && inside; i++) {
+            Vec3 a = vtx(i), b = vtx((i + 1) % f.numEdges);
+            float side = dot(cross(b - a, p - a), fn);
+            if (std::fabs(side) < 1e-3f) continue;
+            int sg = side > 0 ? 1 : -1;
+            if (cnt == 0) cnt = sg; else if (sg != cnt) inside = false;
+        }
+        (void)prev; (void)first;
+        if (inside) return f.texinfo;
+    }
+    return -1;
+}
+
+bool Game::surfacePortalable(const Trace& t) const {
+    int ti = t.texinfo;
+    auto unusable = [&](int x) {
+        if (x < 0 || x >= (int)bsp_.texinfo.size()) return true;
+        if (bsp_.texinfo[x].flags & SURF_NODRAW) return true;
+        const std::string& nm = bsp_.texName(x);
+        return nm.empty() || ms_.get(nm)->noDraw;
+    };
+    if (unusable(ti)) ti = faceTexinfoAt(t.end, t.normal);   // brush side carries no visible material: use the face
+    if (ti < 0 || ti >= (int)bsp_.texinfo.size()) return false;
+    if (bsp_.texinfo[ti].flags & (SURF_NOPORTAL | SURF_SKY | SURF_SKY2D | SURF_TRANS | SURF_NODRAW)) return false;
+    const std::string& n = bsp_.texName(ti);
+    if (n.empty()) return false;
+    Material* m = ms_.get(n);
+    if (m->noPortal || m->translucent || m->water || m->sky) return false;
+    std::string ln = m->name;
+    if (ln.rfind("tools/", 0) == 0) return false;
+    return true;
+}
+
+bool Game::fitPortal(int which, Vec3& o, Vec3 f, Vec3 l, Vec3 u, const BspPlane& plane) {
+    const int other = 1 - which;
+    for (int iter = 0; iter < 16; iter++) {
+        Vec3 push{};
+        bool ok = true;
+        const float samples[][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.71f, 0.71f}, {-0.71f, 0.71f}, {0.71f, -0.71f}, {-0.71f, -0.71f}};
+        for (auto& s : samples) {
+            Vec3 q = o + l * (s[0] * kPortalHW) + u * (s[1] * kPortalHH);
+            // surface must exist & be the same plane & be portalable
+            Trace t = col_.line(q + f * 4.f, q - f * 4.f, MASK_PORTALSHOT);
+            bool good = t.fraction < 1 && dot(t.normal, f) > 0.99f && std::fabs(dot(t.end, f) - dot(o, f)) < 1.5f && surfacePortalable(t);
+            // nothing sticking out in front between center and edge
+            if (good) { Trace c = col_.line(o + f * 2.f, q + f * 2.f, MASK_PORTALSHOT); if (c.fraction < 1) good = false; }
+            if (!good) { ok = false; push -= (l * s[0] + u * s[1]) * 6.f; }
+        }
+        // don't overlap the other portal on the same plane
+        if (portals[other].placed && dot(portals[other].f, f) > 0.99f && std::fabs(dot(portals[other].o - o, f)) < 2.f) {
+            Vec3 d = o - portals[other].o;
+            float y = dot(d, l) / (2 * kPortalHW), z = dot(d, u) / (2 * kPortalHH);
+            if (y * y + z * z < 1.f) { ok = false; Vec3 dd = normalize(l * y + u * z); if (length(dd) < 0.5f) dd = u; push += dd * 8.f; }
+        }
+        if (ok) return true;
+        o += push;
+        o -= f * (dot(o, f) - dot(f, f) * (plane.d * (dot(plane.n, f) > 0 ? 1.f : -1.f)) );
+    }
+    return false;
+}
+
+bool Game::firePortal(int which, Vec3 start, Vec3 dir) {
+    Trace t = col_.line(start, start + dir * 16384.f, MASK_PORTALSHOT);
+    auto fail = [&](const char* msg) { lastMessage = msg; messageTime = 1.5f; return false; };
+    if (t.fraction >= 1 || t.side < 0) return fail("Portal shot hit nothing");
+    if (!surfacePortalable(t)) return fail("Surface can't hold a portal");
+    Vec3 f = t.normal;
+    Vec3 u;
+    if (std::fabs(f.z) < 0.7f) u = normalize(Vec3{0, 0, 1} - f * f.z);
+    else { Vec3 d = dir - f * dot(dir, f); u = normalize(f.z > 0 ? d : -d); if (length(u) < 0.5f) u = {1, 0, 0}; }
+    Vec3 l = cross(u, f);
+    Vec3 o = t.end + f * 0.0f;
+    o = o - f * (dot(o, f) - t.planeDist * (dot(t.normal, f) > 0 ? 1.f : -1.f)); // snap onto plane
+    BspPlane pl{t.normal, t.planeDist, 0};
+    if (!fitPortal(which, o, f, l, u, pl)) return fail("Portal doesn't fit there");
+    Portal& p = portals[which];
+    p.placed = true; p.o = o; p.f = f; p.l = l; p.u = u; p.open = 0;
+    return true;
+}
+
+// ---------------------------------------------------------------- rendering
+static const char* kPortalVS = R"(
+layout(location=0) in vec3 aPos; layout(location=1) in vec2 aE;
+uniform mat4 uVP; out vec2 vE; out vec3 vW;
+void main(){ vE=aE; vW=aPos; gl_Position=uVP*vec4(aPos,1.0); }
+)";
+static const char* kPortalFS = R"(
+in vec2 vE; in vec3 vW; uniform vec4 uColor; uniform vec4 uClip; uniform int uRim; uniform float uTime;
+out vec4 frag;
+void main(){
+  if (dot(uClip.xyz, vW) < uClip.w) discard;
+  if (uRim == 0) { frag = uColor; return; }
+  float r = length(vE);
+  float ang = atan(vE.y, vE.x);
+  float edge = smoothstep(0.80, 0.97, r) * (1.0 - smoothstep(0.995, 1.06, r));
+  float swirl = 0.75 + 0.25 * sin(ang * 6.0 + uTime * 4.0 + r * 10.0);
+  float glow = edge * swirl + 0.35 * smoothstep(0.6, 1.0, r) * (1.0 - smoothstep(1.0, 1.06, r));
+  if (glow < 0.01) discard;
+  frag = vec4(uColor.rgb * (0.6 + glow * 1.2), clamp(glow, 0.0, 1.0) * uColor.a);
+}
+)";
+static const char* kFsVS = R"(
+const vec2 P[3] = vec2[3](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
+uniform float uZ;
+void main(){ gl_Position = vec4(P[gl_VertexID], uZ, 1.0); }
+)";
+static const char* kFsFS = R"(
+uniform vec4 uColor; out vec4 frag; void main(){ frag = uColor; }
+)";
+
+void Game::initRender() {
+    world_.initShaders();
+    portalProg_ = compileProgram(kPortalVS, kPortalFS, "portal");
+    fsProg_ = compileProgram(kFsVS, kFsFS, "fullscreen");
+    glGenVertexArrays(1, &portalVao_); glBindVertexArray(portalVao_);
+    glGenBuffers(1, &portalVbo_); glBindBuffer(GL_ARRAY_BUFFER, portalVbo_);
+    glBufferData(GL_ARRAY_BUFFER, 4096 * 5 * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 20, (void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 20, (void*)12);
+    glGenVertexArrays(1, &fsVao_);
+    glBindVertexArray(0);
+}
+
+void Game::drawPortalMesh(int which, const Mat4& vp, Vec4 clip, bool tube, float r, float g, float b, float a, bool rim) {
+    const Portal& p = portals[which];
+    const int N = 64;
+    float scale = rim ? 1.06f : 1.f;
+    float open = rim ? p.open : 1.f;
+    std::vector<float> v;
+    auto push = [&](Vec3 q, float ex, float ey) { v.insert(v.end(), {q.x, q.y, q.z, ex, ey}); };
+    Vec3 c = p.o + p.f * (rim ? 0.25f : 0.1f);
+    auto ring = [&](int i, float depth) {
+        float t = (float)i / N * 2 * kPi;
+        float ex = std::cos(t) * scale, ey = std::sin(t) * scale;
+        return std::pair<Vec3, Vec2>{c + p.l * (ex * kPortalHW * open) + p.u * (ey * kPortalHH * open) - p.f * depth, Vec2{ex, ey}};
+    };
+    for (int i = 0; i < N; i++) {
+        auto [p0, e0] = ring(i, 0); auto [p1, e1] = ring(i + 1, 0);
+        push(c, 0, 0); push(p0, e0.x, e0.y); push(p1, e1.x, e1.y);
+        if (tube) {
+            auto [q0, f0] = ring(i, 40); auto [q1, f1] = ring(i + 1, 40);
+            push(p0, e0.x, e0.y); push(q0, f0.x, f0.y); push(q1, f1.x, f1.y);
+            push(p0, e0.x, e0.y); push(q1, f1.x, f1.y); push(p1, e1.x, e1.y);
+            Vec3 bc = c - p.f * 40.f;
+            push(bc, 0, 0); push(q1, f1.x, f1.y); push(q0, f0.x, f0.y);
+        }
+    }
+    glUseProgram(portalProg_);
+    glUniformMatrix4fv(glGetUniformLocation(portalProg_, "uVP"), 1, GL_FALSE, vp.m);
+    glUniform4f(glGetUniformLocation(portalProg_, "uColor"), r, g, b, a);
+    glUniform4f(glGetUniformLocation(portalProg_, "uClip"), clip.x, clip.y, clip.z, clip.w);
+    glUniform1i(glGetUniformLocation(portalProg_, "uRim"), rim ? 1 : 0);
+    glUniform1f(glGetUniformLocation(portalProg_, "uTime"), time_);
+    glBindVertexArray(portalVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, portalVbo_);
+    glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 5));
+    glBindVertexArray(0);
+}
+
+void Game::fullscreen(float r, float g, float b, float a, bool farDepth) {
+    glUseProgram(fsProg_);
+    glUniform4f(glGetUniformLocation(fsProg_, "uColor"), r, g, b, a);
+    glUniform1f(glGetUniformLocation(fsProg_, "uZ"), farDepth ? 0.99999f : -0.9999f);
+    glBindVertexArray(fsVao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+}
+
+// Renders the scene visible where stencil == level. fromPortal = portal index we're looking out of (-1 = main view).
+void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 clip, int level, int fromPortal) {
+    const int maxDepth = settings ? std::clamp(settings->portalDepth, 1, 8) : 4;
+    glStencilFunc(GL_EQUAL, level, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    world_.draw(vp, eyeP, clip, false);
+
+    bool both = portals[0].placed && portals[1].placed;
+    for (int i = 0; i < 2 && both; i++) {
+        const Portal& p = portals[i];
+        if (i == fromPortal) continue;                     // the exit portal is behind us
+        if (dot(eyeP - p.o, p.f) <= 0.f) continue;          // back side
+        Vec3 d = eyeP - p.o;
+        bool near = dot(d, p.f) < 16.f && std::pow(dot(d, p.l) / kPortalHW, 2.f) + std::pow(dot(d, p.u) / kPortalHH, 2.f) < 1.3f;
+        // 1) mark portal pixels: stencil level -> level+1
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glDepthMask(GL_FALSE);
+        glStencilFunc(GL_EQUAL, level, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+        if (near) glDisable(GL_DEPTH_TEST);
+        drawPortalMesh(i, vp, clip, near, 1, 1, 1, 1, false);
+        glEnable(GL_DEPTH_TEST);
+        // 2) clear depth inside
+        glStencilFunc(GL_EQUAL, level + 1, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_ALWAYS);
+        fullscreen(0, 0, 0, 0, true);
+        glDepthFunc(GL_LEQUAL);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        // 3) contents
+        const Portal& o = portals[1 - i];
+        if (level + 1 >= maxDepth) {
+            fullscreen(p.color.x * 0.5f, p.color.y * 0.5f, p.color.z * 0.5f, 1, false);
+        } else {
+            Vec3 ne = portalPoint(p, o, eyeP);
+            Vec3 nf = portalDir(p, o, f), nl = portalDir(p, o, l), nu = portalDir(p, o, u);
+            Mat4 nvp = proj_ * Mat4::view(ne, nf, nl, nu);
+            Vec4 nclip{o.f.x, o.f.y, o.f.z, dot(o.f, o.o) - 0.5f};
+            // the far-depth fullscreen pass left color untouched; clear color inside to fog/sky
+            fullscreen(0.05f, 0.06f, 0.07f, 1, true);
+            renderLevel(nvp, ne, nf, nl, nu, nclip, level + 1, 1 - i);
+            glStencilFunc(GL_EQUAL, level + 1, 0xFF);
+        }
+        // 4) restore: write portal plane depth and go back to level
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glStencilFunc(GL_EQUAL, level + 1, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_DECR);
+        glDepthFunc(GL_ALWAYS);
+        if (near) fullscreen(0, 0, 0, 0, false);
+        else drawPortalMesh(i, vp, clip, false, 1, 1, 1, 1, false);
+        glDepthFunc(GL_LEQUAL);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glStencilFunc(GL_EQUAL, level, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    }
+
+    world_.draw(vp, eyeP, clip, true);
+
+    // rims + closed portals (only one placed)
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
+    glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(-2, -2);
+    for (int i = 0; i < 2; i++) {
+        const Portal& p = portals[i];
+        if (!p.placed || i == fromPortal) continue;
+        if (!both) drawPortalMesh(i, vp, clip, false, p.color.x * 0.6f, p.color.y * 0.6f, p.color.z * 0.6f, 0.85f, false);
+        drawPortalMesh(i, vp, clip, false, p.color.x, p.color.y, p.color.z, 1, true);
+    }
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+}
+
+void Game::render(int w, int h) {
+    glViewport(0, 0, w, h);
+    glClearColor(0.05f, 0.06f, 0.07f, 1);
+    glClearStencil(0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    if (!loaded_) return;
+    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_STENCIL_TEST);
+    world_.exposure = settings ? settings->exposure : 1.f;
+
+    float aspect = (float)w / std::max(1, h);
+    float hfov = settings ? settings->fov : 90.f;
+    // Source: fov is horizontal at 4:3; derive vertical
+    float vfov = 2.f * std::atan(std::tan(deg2rad(hfov) * 0.5f) * 0.75f);
+    proj_ = Mat4::perspective(vfov, aspect, 3.f, 30000.f);
+    Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
+    Vec3 e = eye();
+    Mat4 vp = proj_ * Mat4::view(e, f, l, u);
+    renderLevel(vp, e, f, l, u, Vec4{0, 0, 0, -1e9f}, 0, -1);
+    glDisable(GL_STENCIL_TEST);
+}
+
+} // namespace rf

@@ -1,0 +1,74 @@
+# Refract
+
+Refract is a clean-room, open-source (MIT) C++20 engine reimplementation that plays Portal 2 maps. It contains **no Valve code and no Valve assets**. You must own Portal 2 on Steam and provide the game files yourself; Refract imports them at runtime and never bundles or redistributes them.
+
+## Using it
+
+1. Find your install: Steam > Portal 2 > Manage > Browse local files (works on macOS and Windows installs).
+2. Either zip the whole `Portal 2` folder, or just remember where the folder is.
+3. Launch Refract, click **Import**, and pick the zip (or the folder).
+4. Pick a map and press **Play**.
+
+Import notes:
+- Zips of 10-15 GB (zip64) are fine. Refract finds the install root inside the zip automatically and ignores `__MACOSX/` junk.
+- Only game content (`portal2`, `portal2_dlc*`, `update`, `platform`) is extracted. Executables and libraries (`.exe`, `.dll`, `.dylib`, `.so`, `.app`, `bin/`) are never copied.
+- Zip imports are copied to Refract's data folder, so make sure you have enough free disk space. Pointing at a folder uses it in place with no copy.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| W A S D | Move |
+| Mouse | Look |
+| Space | Jump |
+| Ctrl | Crouch |
+| Left mouse | Blue portal |
+| Right mouse | Orange portal |
+| E | Use (M3) |
+| Esc | Menu |
+| F1 | Toggle noclip |
+| F2 | Debug overlay (no console) |
+
+## Building
+
+Dependencies (SDL3, miniz, Dear ImGui) are fetched automatically by CMake. Requires CMake 3.24+ and a C++20 compiler.
+
+- **Linux:** install X11/GL dev packages first, e.g. on Debian/Ubuntu:
+  `sudo apt install build-essential cmake ninja-build libgl1-mesa-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libwayland-dev libxkbcommon-dev libegl1-mesa-dev libpulse-dev libasound2-dev`
+  then `./build.sh`
+- **macOS:** install Xcode command line tools and CMake, then `./build.sh`
+- **Windows:** install Visual Studio (MSVC) and CMake, then run `build.bat`
+
+Or manually: `cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release`.
+Binaries are also built by CI for each push (see Actions artifacts) and attached to tagged releases.
+
+## Command line
+
+- `--import <zip-or-folder>` — import game files without the UI
+- `--root <install-root>` — use an install folder directly for this run
+- `--map <name>` — skip the launcher and load a map, e.g. `--map sp_a1_intro1`
+- `--script <file>` — run a scripted test (`map`, `pos`, `ang`, `wait`, `fwd`, `shoot blue|orange`, `shot file.png`, `print`, `quit`)
+
+## Testing without the game
+
+`tools/make_test_install.py OUTDIR` builds a tiny **synthetic** install (original procedural textures, a test chamber BSP, VPKs) and a zip of it, so the importer, parsers, renderer and portals can be tested in CI without any Valve files. Unit tests: `cmake -B build -DREFRACT_TESTS=ON && cmake --build build && ctest --test-dir build`.
+
+## Status / roadmap
+
+- **M1 - World rendering and movement** (BSP v21, lightmaps, displacements, VMT/VTF materials; movement and collision): *in progress — this release*
+- **M2 - Portals** (placement, recursive rendering, teleport with momentum): *in progress — this release*
+- **M3 - Props and interaction:** static props (MDL/VVD/VTX), entity I/O (triggers, buttons, doors, cubes), physics
+- **M4 - Audio and scripting:** sound and soundscripts, VScript (Squirrel), choreographed scenes/dialog, particles
+- **M5 - Co-op**
+
+What works now: zip/folder import, VPK + loose + BSP-pakfile filesystem, BSP v21 world geometry with HDR lightmaps, displacements with blend textures, brush entities, VMT (incl. Patch) / VTF (DXT1/3/5 + uncompressed) materials, translucency, Source-style movement (accel, friction, air control, step-up, crouch), brush collision, portal placement with fitting + no-portal surfaces, recursive stencil portal rendering, teleporting with momentum (flings).
+
+Not yet: props/models (so doors, buttons, cubes and many details are missing), overlays/decals, skybox, entity logic, sound, VScript, water shader, PVS culling.
+
+## Disclaimer
+
+Refract is not affiliated with or endorsed by Valve. Portal is a trademark of Valve Corporation. All game content belongs to its respective owners.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

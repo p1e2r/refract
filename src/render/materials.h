@@ -1,0 +1,46 @@
+#pragma once
+#include "core/vfs.h"
+#include "formats/keyvalues.h"
+#include <string>
+#include <unordered_map>
+
+namespace rf {
+
+struct GpuTexture { unsigned id = 0; int w = 0, h = 0; bool alpha = false; };
+
+struct Material {
+    std::string name;
+    std::string shader;          // lowercased
+    unsigned base = 0, base2 = 0;  // GL textures (base2 for WorldVertexTransition)
+    int texW = 512, texH = 512;
+    bool translucent = false, alphaTest = false, additive = false;
+    bool noPortal = false;       // %noportal
+    bool noDraw = false;         // tools/nodraw-ish
+    bool sky = false;
+    bool unlit = false;          // UnlitGeneric / no lightmap
+    bool blend = false;          // WorldVertexTransition
+    bool water = false;
+    float alpha = 1.f;
+    float color[3] = {1, 1, 1};
+};
+
+class MaterialSystem {
+public:
+    explicit MaterialSystem(Vfs& vfs) : vfs_(vfs) {}
+    ~MaterialSystem();
+    void init();
+    // name like "concrete/wall01" (no "materials/" prefix, no ext). Never null.
+    Material* get(const std::string& name);
+    unsigned whiteTex() const { return white_; }
+    unsigned loadTexture(const std::string& name, GpuTexture* info = nullptr); // "materials/<name>.vtf"
+    void clear();   // drop all (between maps)
+    int maxTexDim = 1024;
+private:
+    KV loadVmt(const std::string& path, int depth);
+    Vfs& vfs_;
+    std::unordered_map<std::string, Material*> mats_;
+    std::unordered_map<std::string, GpuTexture> texs_;
+    unsigned white_ = 0, missing_ = 0;
+};
+
+} // namespace rf
