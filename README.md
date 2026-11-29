@@ -63,6 +63,10 @@ macOS app layout: `Refract.app/Contents/Frameworks/libMoltenVK.dylib` (+ optiona
 - `--size <w> <h>` — initial window size
 - `--script <file>` — run a scripted test (`map`, `pos`, `ang`, `wait`, `fwd`, `shoot blue|orange`, `shot file.png`, `print`, `quit`)
 
+## Checking your game files
+
+`refract --check` (or **Check game files** in the launcher) loads every map and everything it references through all of Refract's parsers without rendering, and writes a summary of anything that failed to `refract.log` in the data folder (**Open data folder** in the launcher). If you hit problems, that log is the most useful thing to send. `refract --check sp_a1_intro1,sp_a2_laser_intro` checks just those maps.
+
 ## Sharing a test pack
 
 To help debug a specific map without sending a whole install, export just the files it uses from your own install:

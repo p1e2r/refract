@@ -14,6 +14,7 @@
 #include "launcher/importer.h"
 #include "launcher/export_pack.h"
 #include "launcher/menu.h"
+#include "launcher/validate.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include <algorithm>
@@ -216,6 +217,14 @@ void launcherUI() {
         if (!A.import.failed) { A.gameRoot = loadSavedGameRoot(); mountGame(); A.menuReady = false; enterMenu(); }
         A.import.done = false;
     }
+    ImGui::BeginDisabled(A.gameRoot.empty());
+    if (ImGui::Button("Check game files")) {
+        A.status = "Checking every map... (see refract.log)";
+        int n = validateInstall(A.vfs);
+        A.status = n == 0 ? "Check passed: every map and asset loaded." : std::to_string(n) + " problem(s) found - details in refract.log (Open data folder).";
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
     if (ImGui::Button("Open data folder (log, saves)")) { std::string u = "file://" + A.prefDir; SDL_OpenURL(u.c_str()); }
     ImGui::SeparatorText("Settings");
     settingsUI();
@@ -409,6 +418,22 @@ int main(int argc, char** argv) {
         else if (a == "--size") { argW = std::atoi(next().c_str()); argH = std::atoi(next().c_str()); }
         else if (a == "--renderer") argRenderer = next();
         else if (a == "--vk-validate") argValidate = true;
+        else if (a == "--check") {
+            // refract --check [map1,map2] [--root <install>] : headless parser pass over the install
+            std::string list = (i + 1 < argc && argv[i + 1][0] != '-') ? argv[++i] : "";
+            for (int j = i + 1; j < argc; j++) if (std::string(argv[j]) == "--root" && j + 1 < argc) argRoot = argv[++j];
+            std::vector<std::string> only;
+            for (size_t s0 = 0; s0 < list.size();) { size_t e = list.find(',', s0); if (e == std::string::npos) e = list.size(); if (e > s0) only.push_back(list.substr(s0, e - s0)); s0 = e + 1; }
+            std::string lp = pref() + "refract.log";
+            if (std::FILE* f = std::fopen(lp.c_str(), "w")) rf::logFile() = f;
+            rf::installCrashHandler();
+            std::string root = argRoot.empty() ? rf::loadSavedGameRoot() : argRoot;
+            if (root.empty()) { RF_LOG("check: no game files imported yet (use --root <Portal 2 folder>)"); return 2; }
+            rf::Vfs vfs; vfs.mountGameRoot(root);
+            int problems = rf::validateInstall(vfs, only);
+            RF_LOG("log written to %s", lp.c_str());
+            return problems == 0 ? 0 : 1;
+        }
         else if (a == "--export-pack") {
             // refract --export-pack out.zip sp_a1_intro1,sp_a2_laser_intro [--no-ui] [--root <install>]
             std::string out = next(), list = next();
