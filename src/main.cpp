@@ -215,6 +215,7 @@ void launcherUI() {
         if (!A.import.failed) { A.gameRoot = loadSavedGameRoot(); mountGame(); A.menuReady = false; enterMenu(); }
         A.import.done = false;
     }
+    if (ImGui::Button("Open data folder (log, saves)")) { std::string u = "file://" + A.prefDir; SDL_OpenURL(u.c_str()); }
     ImGui::SeparatorText("Settings");
     settingsUI();
     ImGui::SeparatorText("Controls");
@@ -436,6 +437,11 @@ int main(int argc, char** argv) {
                    rep.error.empty() ? "" : " - ", rep.error.c_str());
             return ok ? 0 : 1;
         }
+    }
+    {
+        std::string lp = pref() + "refract.log";
+        if (std::FILE* f = std::fopen(lp.c_str(), "w")) rf::logFile() = f;
+        RF_LOG("Refract %s | log: %s", "0.1", lp.c_str());
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) { RF_LOG("SDL_Init: %s", SDL_GetError()); return 1; }
     const SDL_WindowFlags baseFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
