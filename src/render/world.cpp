@@ -6,6 +6,7 @@
 #include "render/gl.h"
 #include "core/log.h"
 #include "formats/vtf.h"
+#include "render/lights.h"
 #include <cmath>
 #include <map>
 #include <cstring>
@@ -44,6 +45,7 @@ void main(){
     float ws = max(w.x + w.y + w.z, 1e-4);
     light = (texture(tLM1, vLM).rgb * w.x + texture(tLM2, vLM).rgb * w.y + texture(tLM3, vLM).rgb * w.z) / ws;
   } else light = texture(tLM, vLM).rgb;
+  if ((uFlags & 1) == 0) light += dynamicLight(vW, normalize(vN));
   vec3 c = lin * light * uExposure;
   if ((uFlags & 16) != 0) c += lin * b.a * uExposure;   // $selfillum (mask in base alpha)
   if ((uFlags & 32) != 0 && vCube >= 0.0) {
@@ -58,7 +60,7 @@ void main(){
 )";
 
 void WorldRenderer::initShaders() {
-    prog_ = compileProgram(kWorldVS, kWorldFS, "world");
+    prog_ = compileProgram(kWorldVS, (std::string(dynLightGLSL()) + kWorldFS).c_str(), "world");
     glUseProgram(prog_);
     glUniform1i(glGetUniformLocation(prog_, "tBase"), 0);
     glUniform1i(glGetUniformLocation(prog_, "tBase2"), 1);
@@ -312,6 +314,7 @@ void WorldRenderer::draw(const Mat4& vp, Vec3 eye, Vec4 clip, bool translucentPa
     for (int L = 0; L < 4; L++) { glActiveTexture(GL_TEXTURE2 + L); glBindTexture(GL_TEXTURE_2D, lmTex_[L]); }
     glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, envTex_);
     glUniform3f(uEye_, eye.x, eye.y, eye.z);
+    if (lights) uploadDynLights(prog_, *lights, eye); else glUniform1i(glGetUniformLocation(prog_, "uNumLights"), 0);
     std::vector<const DrawBatch*> list;
     for (auto& b : batches_) if (b.translucent == translucentPass) list.push_back(&b);
     if (translucentPass) {

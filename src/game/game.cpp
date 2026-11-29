@@ -61,6 +61,9 @@ bool Game::loadMap(const std::string& name, std::string& err) {
         extra_ = BspExtra{};
         if (!loadBspExtra(*data, extra_, e2)) RF_LOG("bsp extra: %s", e2.c_str());
     }
+    dynLights_ = collectDynLights(bsp_.entities);
+    world_.lights = &dynLights_;
+    models_.lights = &dynLights_;
     world_.loadCubemaps(extra_, vfs_, name);
     sky_.load(ms_, bsp_.entities.empty() ? std::string() : bsp_.entities[0].get("skyname"));
     world_.build(bsp_, ms_);

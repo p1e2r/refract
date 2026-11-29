@@ -7,6 +7,7 @@
 #include "render/overlays.h"
 #include "render/post.h"
 #include "render/sky.h"
+#include "render/lights.h"
 #include "formats/bsp_extra.h"
 #include "game/collision.h"
 #include <string>
@@ -91,6 +92,7 @@ private:
     ModelRenderer models_;
     PostFX post_;
     SkyRenderer sky_;
+    std::vector<DynLight> dynLights_;
     float lastRenderTime_ = 0;
     void renderScene(int w, int h);
     OverlayRenderer overlays_;

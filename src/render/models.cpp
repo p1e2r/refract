@@ -1,6 +1,7 @@
 #include "render/models.h"
 #include "render/gl.h"
 #include "core/log.h"
+#include "render/lights.h"
 #include <algorithm>
 #include <cmath>
 
@@ -30,14 +31,14 @@ void main(){
   // ambient-cube style: brighter from above, a little rim from the view side
   float up = n.z * 0.5 + 0.5;
   vec3 light = uAmbient * (0.55 + 0.6 * up);
-  if ((uFlags & 1) != 0) light = vec3(1.0);
+  if ((uFlags & 1) != 0) light = vec3(1.0); else light += dynamicLight(vW, n);
   vec3 c = lin * light * uExposure;
   frag = vec4(c, ((uFlags & 8) != 0 ? b.a : 1.0) * uAlpha);
 }
 )";
 
 void ModelRenderer::init() {
-    prog_ = compileProgram(kModelVS, kModelFS, "model");
+    prog_ = compileProgram(kModelVS, (std::string(dynLightGLSL()) + kModelFS).c_str(), "model");
     glUseProgram(prog_);
     glUniform1i(glGetUniformLocation(prog_, "tBase"), 0);
 }
@@ -115,6 +116,7 @@ void ModelRenderer::draw(const std::vector<ModelInstance>& list, const Mat4& vp,
     glUniform4f(glGetUniformLocation(prog_, "uClip"), clip.x, clip.y, clip.z, clip.w);
     glUniform1f(glGetUniformLocation(prog_, "uExposure"), exposure);
     glUniform3f(glGetUniformLocation(prog_, "uEye"), eye.x, eye.y, eye.z);
+    if (lights) uploadDynLights(prog_, *lights, eye); else glUniform1i(glGetUniformLocation(prog_, "uNumLights"), 0);
     int uM = glGetUniformLocation(prog_, "uM"), uAmb = glGetUniformLocation(prog_, "uAmbient"), uTint = glGetUniformLocation(prog_, "uTint");
     int uFlags = glGetUniformLocation(prog_, "uFlags"), uAlpha = glGetUniformLocation(prog_, "uAlpha");
     glActiveTexture(GL_TEXTURE0);

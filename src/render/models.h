@@ -33,6 +33,7 @@ public:
     void init();
     GpuModel* get(Vfs& vfs, MaterialSystem& ms, const std::string& path);  // cached; never null (ok=false on failure)
     void clear();
+    const std::vector<struct DynLight>* lights = nullptr;
     void draw(const std::vector<ModelInstance>& list, const Mat4& vp, Vec3 eye, Vec4 clip, bool translucent, MaterialSystem& ms, float exposure);
 private:
     unsigned prog_ = 0;

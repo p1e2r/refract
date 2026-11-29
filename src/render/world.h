@@ -20,6 +20,7 @@ public:
     void draw(const Mat4& viewProj, Vec3 eye, Vec4 clip, bool translucentPass);
     void initShaders();
     float exposure = 1.0f;
+    const std::vector<struct DynLight>* lights = nullptr;
     int faceCount() const { return (int)batches_.size(); }
     // average linear lightmap color per BSP face (flat layer); {0,0,0} if unlit / unknown
     Vec3 faceLight(int face) const { return face >= 0 && face < (int)faceLight_.size() ? faceLight_[face] : Vec3{0.5f, 0.5f, 0.5f}; }
