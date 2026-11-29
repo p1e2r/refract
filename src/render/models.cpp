@@ -32,8 +32,7 @@ void main(){
   vec3 light = uAmbient * (0.55 + 0.6 * up);
   if ((uFlags & 1) != 0) light = vec3(1.0);
   vec3 c = lin * light * uExposure;
-  c = c / (1.0 + max(max(c.r, c.g), c.b) * 0.15);
-  frag = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0/2.2)), ((uFlags & 8) != 0 ? b.a : 1.0) * uAlpha);
+  frag = vec4(c, ((uFlags & 8) != 0 ? b.a : 1.0) * uAlpha);
 }
 )";
 

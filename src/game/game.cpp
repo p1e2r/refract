@@ -418,14 +418,14 @@ in vec2 vE; in vec3 vW; uniform vec4 uColor; uniform vec4 uClip; uniform int uRi
 out vec4 frag;
 void main(){
   if (dot(uClip.xyz, vW) < uClip.w) discard;
-  if (uRim == 0) { frag = uColor; return; }
+  if (uRim == 0) { frag = vec4(pow(uColor.rgb, vec3(2.2)), uColor.a); return; }
   float r = length(vE);
   float ang = atan(vE.y, vE.x);
   float edge = smoothstep(0.80, 0.97, r) * (1.0 - smoothstep(0.995, 1.06, r));
   float swirl = 0.75 + 0.25 * sin(ang * 6.0 + uTime * 4.0 + r * 10.0);
   float glow = edge * swirl + 0.35 * smoothstep(0.6, 1.0, r) * (1.0 - smoothstep(1.0, 1.06, r));
   if (glow < 0.01) discard;
-  frag = vec4(uColor.rgb * (0.6 + glow * 1.2), clamp(glow, 0.0, 1.0) * uColor.a);
+  frag = vec4(pow(uColor.rgb, vec3(2.2)) * (0.8 + glow * 2.2), clamp(glow, 0.0, 1.0) * uColor.a);
 }
 )";
 static const char* kFsVS = R"(
@@ -434,7 +434,7 @@ uniform float uZ;
 void main(){ gl_Position = vec4(P[gl_VertexID], uZ, 1.0); }
 )";
 static const char* kFsFS = R"(
-uniform vec4 uColor; out vec4 frag; void main(){ frag = uColor; }
+uniform vec4 uColor; out vec4 frag; void main(){ frag = vec4(pow(uColor.rgb, vec3(2.2)), uColor.a); }
 )";
 
 void Game::initRender() {
@@ -505,7 +505,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
     world_.draw(vp, eyeP, clip, false);
     {
-        float ex = settings ? settings->exposure : 1.f;
+        float ex = 1.f;
         models_.draw(staticProps_, vp, eyeP, clip, false, ms_, ex);
         overlays_.draw(vp, clip, ex);
     }
@@ -561,7 +561,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     }
 
     world_.draw(vp, eyeP, clip, true);
-    models_.draw(staticProps_, vp, eyeP, clip, true, ms_, settings ? settings->exposure : 1.f);
+    models_.draw(staticProps_, vp, eyeP, clip, true, ms_, 1.f);
 
     // rims + closed portals (only one placed)
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
@@ -577,6 +577,15 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
 }
 
 void Game::render(int w, int h) {
+    post_.beginScene(w, h);
+    renderScene(w, h);
+    float now = time_;
+    float dt = std::clamp(now - lastRenderTime_, 0.f, 0.1f);
+    lastRenderTime_ = now;
+    post_.endScene(dt > 0 ? dt : 1.f / 60.f, settings ? settings->exposure : 1.f, settings ? settings->bloom : true);
+}
+
+void Game::renderScene(int w, int h) {
     glViewport(0, 0, w, h);
     glClearColor(0.05f, 0.06f, 0.07f, 1);
     glClearStencil(0);
@@ -585,7 +594,7 @@ void Game::render(int w, int h) {
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL);
     glDisable(GL_CULL_FACE);
     glEnable(GL_STENCIL_TEST);
-    world_.exposure = settings ? settings->exposure : 1.f;
+    world_.exposure = 1.f;
 
     float aspect = (float)w / std::max(1, h);
     float hfov = settings ? settings->fov : 90.f;

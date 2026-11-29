@@ -21,7 +21,8 @@
     X(PFNGLUNIFORM4FPROC, glUniform4f) X(PFNGLUNIFORMMATRIX4FVPROC, glUniformMatrix4fv) \
     X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation) \
     X(PFNGLACTIVETEXTUREPROC, glActiveTexture) X(PFNGLCOMPRESSEDTEXIMAGE2DPROC, glCompressedTexImage2D) \
-    X(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap) X(PFNGLSTENCILOPSEPARATEPROC, glStencilOpSeparate)
+    X(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap) X(PFNGLSTENCILOPSEPARATEPROC, glStencilOpSeparate) \
+    X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D) X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers) X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer) X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer) X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus) X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers) X(PFNGLDELETERENDERBUFFERSPROC, glDeleteRenderbuffers) X(PFNGLUNIFORM2FPROC, glUniform2f)
 
 #define RF_GL_DECL(type, name) extern type rf_##name;
 RF_GL_FUNCS(RF_GL_DECL)
@@ -59,6 +60,17 @@ RF_GL_FUNCS(RF_GL_DECL)
 #define glCompressedTexImage2D rf_glCompressedTexImage2D
 #define glGenerateMipmap rf_glGenerateMipmap
 #define glStencilOpSeparate rf_glStencilOpSeparate
+#define glGenFramebuffers rf_glGenFramebuffers
+#define glBindFramebuffer rf_glBindFramebuffer
+#define glFramebufferTexture2D rf_glFramebufferTexture2D
+#define glGenRenderbuffers rf_glGenRenderbuffers
+#define glBindRenderbuffer rf_glBindRenderbuffer
+#define glRenderbufferStorage rf_glRenderbufferStorage
+#define glFramebufferRenderbuffer rf_glFramebufferRenderbuffer
+#define glCheckFramebufferStatus rf_glCheckFramebufferStatus
+#define glDeleteFramebuffers rf_glDeleteFramebuffers
+#define glDeleteRenderbuffers rf_glDeleteRenderbuffers
+#define glUniform2f rf_glUniform2f
 
 #ifndef GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
 #define GL_COMPRESSED_RGB_S3TC_DXT1_EXT 0x83F0

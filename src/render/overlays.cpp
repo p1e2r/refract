@@ -18,8 +18,7 @@ void main(){
   if (dot(uClip.xyz, vW) < uClip.w) discard;
   vec4 b = texture(tBase, vUV);
   vec3 c = pow(b.rgb, vec3(2.2)) * uColor * (uUnlit != 0 ? vec3(1.0) : vL) * uExposure;
-  c = c / (1.0 + max(max(c.r, c.g), c.b) * 0.15);
-  frag = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0/2.2)), b.a);
+  frag = vec4(c, b.a);
 }
 )";
 

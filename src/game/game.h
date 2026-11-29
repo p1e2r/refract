@@ -5,6 +5,7 @@
 #include "render/world.h"
 #include "render/models.h"
 #include "render/overlays.h"
+#include "render/post.h"
 #include "formats/bsp_extra.h"
 #include "game/collision.h"
 #include <string>
@@ -19,6 +20,7 @@ struct Settings {
     bool vsync = true;
     int maxTexDim = 1024;
     float exposure = 1.0f;
+    bool bloom = true;
     void load(const std::string& path);
     void save(const std::string& path) const;
 };
@@ -86,6 +88,9 @@ private:
     Bsp bsp_;
     WorldRenderer world_;
     ModelRenderer models_;
+    PostFX post_;
+    float lastRenderTime_ = 0;
+    void renderScene(int w, int h);
     OverlayRenderer overlays_;
     BspExtra extra_;
     std::vector<ModelInstance> staticProps_;
