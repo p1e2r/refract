@@ -6,6 +6,7 @@
 #include "render/rhi.h"
 #include "core/log.h"
 #include <cmath>
+#include <chrono>
 #include <fstream>
 #include <filesystem>
 #include <sstream>
@@ -46,10 +47,20 @@ static Vec3 portalDir(const Portal& a, const Portal& b, Vec3 d) {
 
 // ---------------------------------------------------------------- loading
 bool Game::loadMap(const std::string& name, std::string& err) {
+    // per-stage timings, so slow stages on real maps are easy to spot in the log
+    auto t0 = std::chrono::steady_clock::now(), tl = t0;
+    std::string timing;
+    auto stage = [&](const char* what) {
+        auto now = std::chrono::steady_clock::now();
+        timing += std::string(" ") + what + "=" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now - tl).count()) + "ms";
+        tl = now;
+    };
     unload();
     auto data = vfs_.read("maps/" + name + ".bsp");
     if (!data) { err = "maps/" + name + ".bsp not found in your game files"; return false; }
+    stage("read");
     if (!loadBsp(*data, bsp_, err)) return false;
+    stage("parse");
     vfs_.removeTag("pakfile");
     if (!bsp_.pakfile.empty()) {
         auto m = mountZipMemory(bsp_.pakfile);
@@ -64,18 +75,23 @@ bool Game::loadMap(const std::string& name, std::string& err) {
         tree_ = BspTree{};
         if (!loadBspTree(*data, tree_, e2)) RF_LOG("bsp tree: %s", e2.c_str());
     }
+    stage("extra");
     dynLights_ = collectDynLights(bsp_.entities);
     world_.lights = &dynLights_;
     models_.lights = &dynLights_;
     world_.loadCubemaps(extra_, vfs_, name);
+    stage("cubemaps");
     sky_.load(ms_, bsp_.entities.empty() ? std::string() : bsp_.entities[0].get("skyname"));
     world_.build(bsp_, ms_);
+    stage("world+materials");
     col_.build(bsp_);
+    stage("collision");
     {
         models_.clear();
         overlays_.build(bsp_, extra_, ms_, world_);
         buildStaticProps();
     }
+    stage("props+overlays");
     mapName = name;
     // spawn
     origin = {0, 0, 0}; yaw = 0; pitch = 0;
@@ -98,6 +114,9 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     buildChangeLevels();
     pendingLevel.clear(); pendingLandmark.clear();
     loaded_ = true;
+    stage("spawn");
+    RF_LOG("loaded %s in %lld ms:%s", name.c_str(),
+           (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), timing.c_str());
     return true;
 }
 
