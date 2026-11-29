@@ -1,16 +1,19 @@
 #pragma once
 #include "formats/bsp.h"
 #include "render/materials.h"
+#include "formats/bsp_extra.h"
 #include <vector>
 
 namespace rf {
 
-struct WorldVertex { float pos[3]; float uv[2]; float lm[2]; float nrm[3]; float alpha; };
+struct WorldVertex { float pos[3]; float uv[2]; float lm[2]; float nrm[3]; float alpha; float cube; };
 
 struct DrawBatch { Material* mat; int first, count; bool translucent; Vec3 center; };
 
 class WorldRenderer {
 public:
+    // Load the map's baked env_cubemaps (from the pakfile) into a cube-map array. Call before build().
+    void loadCubemaps(const BspExtra& extra, Vfs& vfs, const std::string& mapName);
     bool build(const Bsp& bsp, MaterialSystem& ms);
     void destroy();
     // clip: world-space plane (n, d) — fragments with dot(n,p) < d are discarded; pass n=0 to disable.
@@ -25,6 +28,9 @@ private:
     int uVP_ = -1, uClip_ = -1, uAlpha_ = -1, uColor_ = -1, uFlags_ = -1, uExposure_ = -1;
     std::vector<DrawBatch> batches_;
     std::vector<Vec3> faceLight_;
+    std::vector<Vec3> cubePos_;
+    unsigned envTex_ = 0;
+    int uEye_ = -1, uEnvTint_ = -1;
     MaterialSystem* ms_ = nullptr;
 };
 

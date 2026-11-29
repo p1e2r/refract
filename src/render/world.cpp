@@ -5,6 +5,7 @@
 #include "render/world.h"
 #include "render/gl.h"
 #include "core/log.h"
+#include "formats/vtf.h"
 #include <cmath>
 #include <map>
 #include <cstring>
@@ -13,13 +14,14 @@ namespace rf {
 
 static const char* kWorldVS = R"(
 layout(location=0) in vec3 aPos; layout(location=1) in vec2 aUV; layout(location=2) in vec2 aLM;
-layout(location=3) in vec3 aN; layout(location=4) in float aAlpha;
+layout(location=3) in vec3 aN; layout(location=4) in float aAlpha; layout(location=5) in float aCube;
 uniform mat4 uVP;
-out vec2 vUV; out vec2 vLM; out vec3 vN; out float vA; out vec3 vW;
-void main(){ vUV=aUV; vLM=aLM; vN=aN; vA=aAlpha; vW=aPos; gl_Position=uVP*vec4(aPos,1.0); }
+out vec2 vUV; out vec2 vLM; out vec3 vN; out float vA; out vec3 vW; flat out float vCube;
+void main(){ vUV=aUV; vLM=aLM; vN=aN; vA=aAlpha; vW=aPos; vCube=aCube; gl_Position=uVP*vec4(aPos,1.0); }
 )";
 static const char* kWorldFS = R"(
-in vec2 vUV; in vec2 vLM; in vec3 vN; in float vA; in vec3 vW;
+in vec2 vUV; in vec2 vLM; in vec3 vN; in float vA; in vec3 vW; flat in float vCube;
+uniform samplerCubeArray tEnv; uniform vec3 uEye; uniform vec3 uEnvTint;
 uniform sampler2D tBase; uniform sampler2D tBase2; uniform sampler2D tLM; uniform sampler2D tLM1; uniform sampler2D tLM2; uniform sampler2D tLM3; uniform sampler2D tBump;
 uniform vec4 uClip; uniform vec3 uColor; uniform float uAlpha; uniform int uFlags; uniform float uExposure;
 out vec4 frag;
@@ -44,6 +46,13 @@ void main(){
   } else light = texture(tLM, vLM).rgb;
   vec3 c = lin * light * uExposure;
   if ((uFlags & 16) != 0) c += lin * b.a * uExposure;   // $selfillum (mask in base alpha)
+  if ((uFlags & 32) != 0 && vCube >= 0.0) {
+    vec3 n = normalize(vN);
+    vec3 r = reflect(normalize(vW - uEye), n);
+    vec3 env = texture(tEnv, vec4(r.x, r.z, -r.y, vCube)).rgb;     // Source Z-up -> GL cube space
+    float mask = ((uFlags & 64) != 0) ? b.a : (((uFlags & 128) != 0) ? texture(tBump, vUV).a : 1.0);
+    c += pow(env, vec3(2.2)) * uEnvTint * mask * uExposure;
+  }
   frag = vec4(c, b.a * uAlpha);
 }
 )";
@@ -58,6 +67,9 @@ void WorldRenderer::initShaders() {
     glUniform1i(glGetUniformLocation(prog_, "tLM2"), 4);
     glUniform1i(glGetUniformLocation(prog_, "tLM3"), 5);
     glUniform1i(glGetUniformLocation(prog_, "tBump"), 6);
+    glUniform1i(glGetUniformLocation(prog_, "tEnv"), 7);
+    uEye_ = glGetUniformLocation(prog_, "uEye");
+    uEnvTint_ = glGetUniformLocation(prog_, "uEnvTint");
     uVP_ = glGetUniformLocation(prog_, "uVP");
     uClip_ = glGetUniformLocation(prog_, "uClip");
     uColor_ = glGetUniformLocation(prog_, "uColor");
@@ -170,6 +182,12 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
             faceLight_[ref.face] = avg / (float)(lw * lh);
         } else hasLM = false;
 
+        float faceCube = -1.f;
+        if (!cubePos_.empty() && mat->hasEnvmap) {
+            Vec3 c{}; for (auto& p : poly) c += p; c = c / (float)poly.size();
+            float bd = 1e30f;
+            for (size_t k = 0; k < cubePos_.size(); k++) { float d = length(cubePos_[k] - (c + ref.org)); if (d < bd) { bd = d; faceCube = (float)k; } }
+        }
         auto xform = [&](Vec3 p) {
             if (ref.rot) p = ref.ax[0] * p.x + ref.ax[1] * p.y + ref.ax[2] * p.z;
             return p + ref.org;
@@ -190,6 +208,7 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
             } else { v.lm[0] = 2.f / atlas.w; v.lm[1] = 2.f; }
             v.nrm[0] = nn.x; v.nrm[1] = nn.y; v.nrm[2] = nn.z;
             v.alpha = alpha;
+            v.cube = faceCube;
             return v;
         };
 
@@ -258,6 +277,7 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
     glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, st, (void*)offsetof(WorldVertex, lm));
     glEnableVertexAttribArray(3); glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, st, (void*)offsetof(WorldVertex, nrm));
     glEnableVertexAttribArray(4); glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, st, (void*)offsetof(WorldVertex, alpha));
+    glEnableVertexAttribArray(5); glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, st, (void*)offsetof(WorldVertex, cube));
     glBindVertexArray(0);
 
     glGenTextures(4, lmTex_);
@@ -277,6 +297,7 @@ void WorldRenderer::destroy() {
     if (vbo_) glDeleteBuffers(1, &vbo_);
     if (vao_) glDeleteVertexArrays(1, &vao_);
     if (lmTex_[0]) glDeleteTextures(4, lmTex_);
+
     vbo_ = vao_ = 0; for (auto& t : lmTex_) t = 0;
     batches_.clear();
 }
@@ -289,6 +310,8 @@ void WorldRenderer::draw(const Mat4& vp, Vec3 eye, Vec4 clip, bool translucentPa
     glUniform1f(uExposure_, exposure);
     glBindVertexArray(vao_);
     for (int L = 0; L < 4; L++) { glActiveTexture(GL_TEXTURE2 + L); glBindTexture(GL_TEXTURE_2D, lmTex_[L]); }
+    glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, envTex_);
+    glUniform3f(uEye_, eye.x, eye.y, eye.z);
     std::vector<const DrawBatch*> list;
     for (auto& b : batches_) if (b.translucent == translucentPass) list.push_back(&b);
     if (translucentPass) {
@@ -301,7 +324,10 @@ void WorldRenderer::draw(const Mat4& vp, Vec3 eye, Vec4 clip, bool translucentPa
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, m->base ? m->base : ms_->whiteTex());
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, m->base2 ? m->base2 : ms_->whiteTex());
         glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_2D, m->bump ? m->bump : ms_->whiteTex());
-        int flags = (m->unlit ? 1 : 0) | (m->blend ? 2 : 0) | (m->alphaTest ? 4 : 0) | (m->bump ? 8 : 0) | (m->selfIllum ? 16 : 0);
+        bool env = m->hasEnvmap && envTex_;
+        int flags = (m->unlit ? 1 : 0) | (m->blend ? 2 : 0) | (m->alphaTest ? 4 : 0) | (m->bump ? 8 : 0) | (m->selfIllum ? 16 : 0)
+                  | (env ? 32 : 0) | (env && m->envMaskInBaseAlpha ? 64 : 0) | (env && m->envMaskInNormalAlpha && m->bump ? 128 : 0);
+        glUniform3f(uEnvTint_, m->envTint[0], m->envTint[1], m->envTint[2]);
         glUniform1i(uFlags_, flags);
         glUniform3f(uColor_, m->color[0], m->color[1], m->color[2]);
         glUniform1f(uAlpha_, translucentPass ? m->alpha : 1.f);
@@ -312,3 +338,44 @@ void WorldRenderer::draw(const Mat4& vp, Vec3 eye, Vec4 clip, bool translucentPa
 }
 
 } // namespace rf
+
+namespace rf {
+void WorldRenderer::loadCubemaps(const BspExtra& extra, Vfs& vfs, const std::string& mapName) {
+    if (envTex_) { glDeleteTextures(1, &envTex_); envTex_ = 0; }
+    cubePos_.clear();
+    const int S = 64;   // every cubemap is resampled to SxS so they fit one array texture
+    std::vector<uint8_t> all;
+    // GL cube faces (+X,-X,+Y,-Y,+Z,-Z in GL space) <- Source faces (rt,lf,bk,ft,up,dn) with GL(x,y,z) = Source(x,z,-y)
+    const int srcFace[6] = {0, 1, 4, 5, 3, 2};
+    for (const Cubemap& cm : extra.cubemaps) {
+        std::string base = "materials/maps/" + mapName + "/c" + std::to_string(cm.origin[0]) + "_" + std::to_string(cm.origin[1]) + "_" + std::to_string(cm.origin[2]);
+        auto data = vfs.read(base + ".hdr.vtf");
+        if (!data) data = vfs.read(base + ".vtf");
+        if (!data) continue;
+        std::vector<uint8_t> faces((size_t)S * S * 4 * 6);
+        bool ok = true;
+        for (int f = 0; f < 6 && ok; f++) {
+            auto img = loadVtfFace(data->data(), data->size(), srcFace[f], 4096, true);
+            if (!img || img->mips.empty()) { ok = false; break; }
+            const TexMip& m = img->mips[0];
+            for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
+                int sx = x * m.width / S, sy = y * m.height / S;
+                const uint8_t* sp = &m.data[((size_t)sy * m.width + sx) * 4];
+                std::copy(sp, sp + 4, &faces[(((size_t)f * S + y) * S + x) * 4]);
+            }
+        }
+        if (!ok) continue;
+        all.insert(all.end(), faces.begin(), faces.end());
+        cubePos_.push_back({(float)cm.origin[0], (float)cm.origin[1], (float)cm.origin[2]});
+    }
+    if (cubePos_.empty()) { RF_LOG("cubemaps: none found (envmaps off)"); return; }
+    glGenTextures(1, &envTex_);
+    glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, envTex_);
+    glTexImage3D(GL_TEXTURE_CUBE_MAP_ARRAY, 0, GL_RGBA8, S, S, (GLsizei)cubePos_.size() * 6, 0, GL_RGBA, GL_UNSIGNED_BYTE, all.data());
+    glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    RF_LOG("cubemaps: %zu loaded", cubePos_.size());
+}
+}

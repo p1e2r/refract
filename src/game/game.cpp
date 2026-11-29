@@ -56,12 +56,15 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     }
     ms_.clear(); ms_.init();
     ms_.maxTexDim = settings ? settings->maxTexDim : 1024;
-    world_.build(bsp_, ms_);
-    col_.build(bsp_);
     {
         std::string e2;
         extra_ = BspExtra{};
         if (!loadBspExtra(*data, extra_, e2)) RF_LOG("bsp extra: %s", e2.c_str());
+    }
+    world_.loadCubemaps(extra_, vfs_, name);
+    world_.build(bsp_, ms_);
+    col_.build(bsp_);
+    {
         models_.clear();
         overlays_.build(bsp_, extra_, ms_, world_);
         buildStaticProps();
