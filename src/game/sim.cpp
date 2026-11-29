@@ -2,6 +2,7 @@
 // map-placed portals and fizzlers, driven by the entity I/O system and Jolt physics.
 #include "game/sim.h"
 #include "game/game.h"
+#include "game/elements/elements.h"
 #include "formats/bsp_extra.h"
 #include "core/log.h"
 #include <algorithm>
@@ -59,7 +60,7 @@ struct Sim::Button {
     bool cubeOnly = false, ballOnly = false;
 };
 
-Sim::Sim() = default;
+Sim::Sim() : elements_(std::make_unique<Elements>()) {}
 Sim::~Sim() = default;
 
 // ------------------------------------------------------------------ load
@@ -68,6 +69,7 @@ Xf Sim::entityXf(const Entity& e) const {
 }
 
 void Sim::unload() {
+    elements_->unload();
     movers_.clear(); trigs_.clear(); buttons_.clear(); objs_.clear(); ost_.clear(); anim_.clear();
     brushOut_.clear(); portals_.clear(); fizzOut_.clear(); modelToMover_.clear();
     ents.clear(); phys_.reset(); carried_ = -1; bsp_ = nullptr; game_ = nullptr; time_ = 0;
@@ -88,6 +90,7 @@ void Sim::load(const Bsp& bsp, const BspExtra* extra, Game& game) {
     spawnAll();
     RF_LOG("sim: %zu movers, %zu triggers, %zu buttons, %zu objects, %zu map portals", movers_.size(), trigs_.size(),
            buttons_.size(), objs_.size(), portals_.size());
+    elements_->load(*this);
     (void)extra;
 }
 
@@ -405,6 +408,7 @@ Trace Sim::trace(Vec3 s, Vec3 e, Vec3 mins, Vec3 maxs, uint32_t mask, int ignore
             best.normal = {}; best.normal[axis] = sign; best.brush = -1000 - (int)i;
         }
     }
+    elements_->traceSolids(s, e, mins, maxs, mask, best);   // hard light bridges
     return best;
 }
 
@@ -645,6 +649,7 @@ void Sim::tick(float dt) {
     updateMovers(dt);
     pushPlayerByMovers();
     updateCarry(dt);
+    elements_->tick(dt);   // lasers, light bridges, funnels, faith plates (set body velocities before the step)
     updatePhysics(dt);
     updateObjects(dt);
     updateButtons(dt);

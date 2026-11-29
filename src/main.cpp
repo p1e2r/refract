@@ -11,6 +11,7 @@
 #include "core/log.h"
 #include "render/materials.h"
 #include "game/game.h"
+#include "game/elements/elements.h"
 #include "launcher/importer.h"
 #include "launcher/export_pack.h"
 #include "launcher/menu.h"
@@ -392,6 +393,9 @@ void hudUI() {
                       A.game->mapName.c_str(), ImGui::GetIO().Framerate, o.x, o.y, o.z, A.game->pitch, A.game->yaw,
                       length(v), v.x, v.y, v.z, A.game->onGround ? "ground " : "air ", A.game->noclip ? "noclip" : "", A.game->teleports);
         dl->AddText({vp->Pos.x + 10, vp->Pos.y + 10}, IM_COL32(255, 255, 255, 230), buf);
+        auto ps = A.game->particles().stats();
+        std::snprintf(buf, sizeof buf, "particles: %d systems, %d alive, %d drawn (%d defs)", ps.systems, ps.particles, ps.drawn, ps.definitions);
+        dl->AddText({vp->Pos.x + 10, vp->Pos.y + 10 + ImGui::GetTextLineHeight() * 4}, IM_COL32(255, 255, 255, 230), buf);
     }
 }
 
@@ -411,6 +415,14 @@ void runScript(Input& in) {
         if (cmd == "wait") { ss >> A.waitFrames; return; }
         if (cmd == "fwd") { ss >> A.holdFwd; return; }
         if (cmd == "noclip") { int v; ss >> v; A.game->noclip = v; continue; }
+        if (cmd == "pstats") { auto ps = A.game->particles().stats(); RF_LOG("PSTATS systems %d particles %d drawn %d defs %d files %d unknown %d",
+                                     ps.systems, ps.particles, ps.drawn, ps.definitions, ps.files, ps.unknownFunctions); continue; }
+        if (cmd == "particle") {   // particle <system> x y z [pitch yaw roll]
+            std::string n; Vec3 o, a; ss >> n >> o.x >> o.y >> o.z;
+            if (!(ss >> a.x >> a.y >> a.z)) a = {};
+            if (!A.game->particles().spawn(n, o, a)) RF_LOG("script: particle %s: not found", n.c_str());
+            continue;
+        }
         if (cmd == "prop") {   // prop <model> x y z pitch yaw roll [seq=<name|index>] [cycle=0..1] [body=N] [pp=<pose param>] [skin=N]
             std::string m, kv, seq; Vec3 o, a; float cyc = 0, pp = 0; int body = 0, skin = 0;
             ss >> m >> o.x >> o.y >> o.z >> a.x >> a.y >> a.z;
@@ -437,6 +449,7 @@ void runScript(Input& in) {
         if (cmd == "scene") { std::string f; ss >> f; playScene(f); continue; }          // play a scenes/*.vcd
         if (cmd == "subtitles") { ss >> A.settings.subtitles; continue; }              // 0 off, 1 dialog, 2 all
         if (cmd == "caption") { std::string t; float d = 3; ss >> t >> d; showCaption(t, d); continue; }
+        if (cmd == "elem") { std::string r; std::getline(ss, r); A.game->sim().elements().script(r); continue; }   // test elements
         if (cmd == "vscript") { std::string code; std::getline(ss, code); consoleExec("script" + code); continue; }   // run Squirrel code
         if (cmd == "quit") { A.running = false; return; }
     }

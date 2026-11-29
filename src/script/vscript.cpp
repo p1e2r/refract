@@ -463,6 +463,12 @@ SQInteger g_createProp(HSQUIRRELVM v) {
     if (d->host.propCreated) d->host.propCreated(*e);
     d->pushEnt(e); return 1;
 }
+// DispatchParticleEffect("system", Vector origin, Vector angles)
+SQInteger g_dispatchParticle(HSQUIRRELVM v) {
+    D; Vec3 o, a; d->argVec(3, o); d->argVec(4, a);
+    if (d->host.dispatchParticle) d->host.dispatchParticle(d->argStr(2), o, a);
+    return 0;
+}
 // AddThinkToEnt(entity, "FunctionName" | null)
 SQInteger g_addThink(HSQUIRRELVM v) {
     D; Entity* e = d->argEnt(2);
@@ -680,6 +686,7 @@ void ScriptSystem::Impl::registerApi() {
         {"ScriptPrintMessageCenterAll", g_centerPrint}, {"ScriptPrintMessageChatAll", g_chatPrint},
         {"GetPlayer", g_getPlayer}, {"PlayerInstanceFromIndex", g_playerFromIndex}, {"IsMultiplayer", g_isMultiplayer},
         {"GetBluePlayerIndex", g_blueIndex}, {"GetOrangePlayerIndex", g_orangeIndex}, {"CreateProp", g_createProp},
+        {"DispatchParticleEffect", g_dispatchParticle},
         {"AddThinkToEnt", g_addThink}, {"UniqueString", g_uniqueString}, {"Assert", g_assert},
         {"developer", g_zero}, {"GetDeveloperLevel", g_zero}, {"IsDedicatedServer", g_false},
         {"DebugDrawLine", g_noop}, {"DebugDrawBox", g_noop},

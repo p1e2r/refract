@@ -64,6 +64,7 @@ void startGameScripts(Game& game, Vfs& vfs, ScriptSystem& s) {
         p.positional = e && !isPlayer; p.pos = pos; p.entity = e ? e->id : -1;
         if (!a->play(sound, p)) RF_LOG("vscript: EmitSound: unknown sound %s", sound.c_str());
     };
+    h.dispatchParticle = [g](const std::string& n, Vec3 o, Vec3 a) { g->particles().spawn(n, o, a); };
     h.mapName = game.mapName;
     h.multiplayer = game.mapName.rfind("mp_coop", 0) == 0;
     s.init(game.sim().ents, vfs, std::move(h));

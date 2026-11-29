@@ -8,6 +8,8 @@
 #include "render/post.h"
 #include "render/sky.h"
 #include "render/lights.h"
+#include "render/particles.h"
+#include "render/beams.h"
 #include "formats/bsp_extra.h"
 #include "formats/bsp_tree.h"
 #include "game/collision.h"
@@ -92,6 +94,7 @@ public:
     Vfs& vfs() { return vfs_; }
     Audio* audio() { return audio_.get(); }   // sound system (src/audio/audio.h); created in initRender
     ScriptSystem* scripts() { return scripts_.get(); }   // VScript VM for the loaded map (may be null)
+    ParticleManager& particles() { return particles_; }  // .pcf effects (src/render/particles.h)
     const WorldRenderer& world() const { return world_; }
 
 private:
@@ -117,10 +120,13 @@ private:
     ModelRenderer models_;
     PostFX post_;
     SkyRenderer sky_;
+    ParticleManager particles_;
+    void registerParticleEntities();   // info_particle_system (game.cpp)
     std::vector<DynLight> dynLights_;
     float lastRenderTime_ = 0;
     void renderScene(int w, int h);
     OverlayRenderer overlays_;
+    BeamRenderer beams_;            // lasers, light bridges, funnels (sim_.elements())
     BspExtra extra_;
     BspTree tree_;
     std::vector<ModelInstance> staticProps_;

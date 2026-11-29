@@ -27,6 +27,7 @@
 namespace rf {
 
 class Game;
+class Elements;   // game/elements/elements.h (lasers, light bridges, funnels, faith plates)
 struct BspExtra;
 
 struct SimBrushModel {
@@ -121,6 +122,7 @@ public:
     // Send an input like a map output would (target may be a name, wildcard or !player).
     void input(const std::string& target, const std::string& in, const std::string& param, float delay = 0);
     int playerEntity() const { return playerEnt_; }
+    Elements& elements() { return *elements_; }   // Portal 2 test elements (owned)
     // --- scripting hooks (VScript, src/script/vscript_game.cpp): by entity id; false if no object/mover
     bool scriptSetOrigin(int entity, Vec3 pos);
     bool scriptSetAngles(int entity, Vec3 ang);
@@ -191,6 +193,8 @@ private:
     Xf carryRel_;                 // carried object's rotation relative to the player's yaw frame
     float time_ = 0;
     bool portalGunPickup_ = false;
+    std::unique_ptr<Elements> elements_;
+    friend class Elements;
 };
 
 } // namespace rf
