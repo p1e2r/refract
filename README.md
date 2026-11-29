@@ -30,7 +30,7 @@ Import notes:
 | F2 | Debug overlay |
 | F3 | Copy `setpos …;setang …` for the real game's console (for side-by-side comparisons) |
 | F6 / F9 | Quick save / quick load |
-| ` (backtick) | Console: `setpos`, `setpos_exact`, `setang`, `getpos`, `map`, `noclip`, `save`, `load` |
+| ` (backtick) | Console: `setpos`, `setpos_exact`, `setang`, `getpos`, `map`, `noclip`, `save`, `load`, `script <squirrel code>`, `script_execute <file>` |
 
 ## Requirements
 
@@ -40,7 +40,7 @@ Import notes:
 
 ## Building
 
-Dependencies (SDL3, miniz, Dear ImGui, Jolt, Vulkan-Headers, volk, VulkanMemoryAllocator and glslang) are fetched automatically by CMake. No Vulkan SDK is needed: shaders (GLSL 450 in `src/render/shaders/`) are compiled to SPIR-V at build time by the fetched glslang and embedded in the binary, and the Vulkan library is loaded at runtime. Requires CMake 3.24+ and a C++20 compiler.
+Dependencies (SDL3, miniz, Dear ImGui, Jolt, Squirrel, Vulkan-Headers, volk, VulkanMemoryAllocator and glslang) are fetched automatically by CMake. No Vulkan SDK is needed: shaders (GLSL 450 in `src/render/shaders/`) are compiled to SPIR-V at build time by the fetched glslang and embedded in the binary, and the Vulkan library is loaded at runtime. Requires CMake 3.24+ and a C++20 compiler.
 
 - **Linux:** install X11/GL dev packages first, e.g. on Debian/Ubuntu:
   `sudo apt install build-essential cmake ninja-build libgl1-mesa-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libwayland-dev libxkbcommon-dev libegl1-mesa-dev libpulse-dev libasound2-dev`
@@ -66,6 +66,10 @@ macOS app layout: `Refract.app/Contents/Frameworks/libMoltenVK.dylib` (+ optiona
 ## Sound
 
 Refract plays the sounds from your own install: WAV (PCM, Microsoft/IMA ADPCM, loop points) and MP3, soundscripts (`scripts/game_sounds_manifest.txt`), soundscapes, `ambient_generic` and 3D positional sound. Volumes (master / music / voice / effects) are in Settings. Gameplay events (buttons, doors, cubes, portals, portal gun, landing) are mapped to soundscript names in one table (`src/audio/default_sounds.cpp`); to change one without rebuilding, put lines like `floor_button_down Some.SoundName,Other.Name` in `default_sounds.txt` in the data folder. `REFRACT_NO_AUDIO=1` disables the output device, `REFRACT_AUDIO_LOG=1` logs every sound that starts.
+
+## Map scripts (VScript)
+
+Map scripts run on an embedded Squirrel 3.2 VM, loaded from `scripts/vscripts/` in your own install: `mapspawn.nut` and (if present) `maps/<map>.nut` at map load, entity `vscripts` / `thinkfunction` keys, `logic_script` (`EntityGroup` from `Group00`..`Group15`), and the `RunScriptFile` / `RunScriptCode` / `CallScriptFunction` inputs. The script API (`printl`, `EntFire`, `Entities.FindByName`, entity handle methods, `Vector`, ...) is a clean-room reimplementation from the publicly documented names (`src/script/`). Script errors are logged with file:line and never stop the game. Console: `script <code>`, `script_execute <file>`; test scripts: `vscript <code>`.
 
 ## Checking your game files
 

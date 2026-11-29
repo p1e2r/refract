@@ -116,6 +116,14 @@ public:
     // Send an input like a map output would (target may be a name, wildcard or !player).
     void input(const std::string& target, const std::string& in, const std::string& param, float delay = 0);
     int playerEntity() const { return playerEnt_; }
+    // --- scripting hooks (VScript, src/script/vscript_game.cpp): by entity id; false if no object/mover
+    bool scriptSetOrigin(int entity, Vec3 pos);
+    bool scriptSetAngles(int entity, Vec3 ang);
+    bool scriptSetVelocity(int entity, Vec3 vel);
+    bool scriptGetVelocity(int entity, Vec3& vel) const;
+    bool scriptAddObject(int entity);                          // CreateProp: show a runtime prop (model from "model")
+    bool scriptSetModel(int entity, const std::string& model);
+    bool scriptRemove(int entity);                             // Destroy(): hide the object and drop its body
 
     struct Mover;
     struct Trig;

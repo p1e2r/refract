@@ -652,4 +652,65 @@ void Sim::tick(float dt) {
     syncPortals();
 }
 
+// --- scripting hooks (VScript, src/script/vscript_game.cpp)
+bool Sim::scriptSetOrigin(int entity, Vec3 pos) {
+    int i = objIndexByEntity(entity);
+    if (i >= 0) {
+        objs_[i].xf.o = pos; objs_[i].mat = objs_[i].xf.toMat4();
+        if (ost_[i].body >= 0) { Xf x = objs_[i].xf; x.o = pos + x.ax[2] * kCubeHalf; phys_->setTransform(ost_[i].body, x); phys_->wake(ost_[i].body); }
+        return true;
+    }
+    int m = moverIndexByEntity(entity);
+    if (m >= 0) { movers_[m]->base.o = pos; return true; }
+    return false;
+}
+bool Sim::scriptSetAngles(int entity, Vec3 ang) {
+    int i = objIndexByEntity(entity);
+    if (i >= 0) {
+        objs_[i].xf = Xf::fromAngles(objs_[i].xf.o, ang); objs_[i].mat = objs_[i].xf.toMat4();
+        if (ost_[i].body >= 0) { Xf x = objs_[i].xf; x.o = objs_[i].xf.o + x.ax[2] * kCubeHalf; phys_->setTransform(ost_[i].body, x); }
+        return true;
+    }
+    int m = moverIndexByEntity(entity);
+    if (m >= 0) { movers_[m]->base = Xf::fromAngles(movers_[m]->base.o, ang); return true; }
+    return false;
+}
+bool Sim::scriptSetVelocity(int entity, Vec3 vel) {
+    int i = objIndexByEntity(entity);
+    if (i < 0 || ost_[i].body < 0) return false;
+    phys_->setVelocity(ost_[i].body, vel, {}); phys_->wake(ost_[i].body);
+    return true;
+}
+bool Sim::scriptGetVelocity(int entity, Vec3& vel) const {
+    int i = objIndexByEntity(entity);
+    if (i < 0 || ost_[i].body < 0) return false;
+    vel = phys_->velocity(ost_[i].body);
+    return true;
+}
+bool Sim::scriptAddObject(int entity) {
+    Entity* e = ents.byId(entity);
+    if (!e || objIndexByEntity(entity) >= 0) return false;
+    SimObject o; o.entity = e->id; o.classname = e->classname; o.targetname = e->targetname;
+    o.model = lower(e->get("model"));
+    o.xf = Xf::fromAngles(e->origin, e->angles); o.mat = o.xf.toMat4();
+    o.skin = e->getInt("skin", 0);
+    objs_.push_back(o); ost_.push_back(ObjState{});
+    return true;
+}
+bool Sim::scriptSetModel(int entity, const std::string& model) {
+    int i = objIndexByEntity(entity);
+    if (i < 0) return false;
+    objs_[i].model = lower(model);
+    return true;
+}
+bool Sim::scriptRemove(int entity) {
+    int i = objIndexByEntity(entity);
+    if (i < 0) return false;
+    if (carried_ == i) dropCarried(false);
+    objs_[i].visible = false;
+    if (ost_[i].body >= 0) { phys_->removeBody(ost_[i].body); ost_[i].body = -1; }
+    if (ost_[i].staticBody >= 0) phys_->setEnabled(ost_[i].staticBody, false);
+    return true;
+}
+
 } // namespace rf

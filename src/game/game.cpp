@@ -6,6 +6,7 @@
 #include "scenes/scene_entities.h"
 #include "render/rhi.h"
 #include "core/log.h"
+#include "script/vscript.h"
 #include "audio/entity_sounds.h"
 #include <cmath>
 #include <chrono>
@@ -139,6 +140,8 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     portals[1].color = {1.f, 0.55f, 0.1f};
     buildChangeLevels();
     pendingLevel.clear(); pendingLandmark.clear();
+    if (!scripts_) scripts_ = std::make_shared<ScriptSystem>();
+    startGameScripts(*this, vfs_, *scripts_);   // mapspawn.nut, map script, entity vscripts
     loaded_ = true;
     stage("spawn");
     RF_LOG("loaded %s in %lld ms:%s", name.c_str(),
@@ -147,6 +150,7 @@ bool Game::loadMap(const std::string& name, std::string& err) {
 }
 
 void Game::unload() {
+    if (scripts_) scripts_->shutdown();
     if (audio_) { audio_->stopAll(); clearEntitySounds(*this); }
     sim_.unload();
     world_.destroy();
@@ -378,6 +382,7 @@ void Game::tick(const Input& in, float dt) {
     lastUse_ = in.use;
     sim_.tick(dt);
     tickScenes(dt);
+    if (scripts_) scripts_->tick(dt);   // VScript think functions
     if (!sim_.pendingLevelChange.empty() && pendingLevel.empty()) {
         pendingLevel = sim_.pendingLevelChange; sim_.pendingLevelChange.clear();
         pendingLandmark.clear(); landmarkOffset = {};

@@ -15,6 +15,7 @@
 #include "launcher/export_pack.h"
 #include "launcher/menu.h"
 #include "launcher/validate.h"
+#include "script/vscript.h"
 #include "scenes/scene_entities.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
@@ -310,6 +311,19 @@ void quickSave(const std::string& name);
 void requestMap(const std::string& name);
 void consoleExec(const std::string& line) {
     A.consoleLog.push_back("] " + line);
+    {   // VScript: "script <code>" runs the rest of the line (may contain ';'), "script_execute <file>" runs a file
+        size_t a = line.find_first_not_of(" \t");
+        std::string t = a == std::string::npos ? "" : line.substr(a);
+        std::string w = t.substr(0, t.find_first_of(" \t")); for (auto& ch : w) ch = (char)std::tolower((unsigned char)ch);
+        if (w == "script" || w == "script_execute") {
+            std::string arg = t.size() > w.size() ? t.substr(w.size() + 1) : "";
+            ScriptSystem* ss = A.game ? A.game->scripts() : nullptr;
+            if (!ss || !ss->active()) A.consoleLog.push_back("script: no map loaded");
+            else if (w == "script_execute") ss->runFile(arg);
+            else ss->run(arg, "console");
+            return;
+        }
+    }
     size_t st = 0;
     while (st <= line.size()) {
         size_t e = line.find(';', st); if (e == std::string::npos) e = line.size();
@@ -413,6 +427,7 @@ void runScript(Input& in) {
         if (cmd == "scene") { std::string f; ss >> f; playScene(f); continue; }          // play a scenes/*.vcd
         if (cmd == "subtitles") { ss >> A.settings.subtitles; continue; }              // 0 off, 1 dialog, 2 all
         if (cmd == "caption") { std::string t; float d = 3; ss >> t >> d; showCaption(t, d); continue; }
+        if (cmd == "vscript") { std::string code; std::getline(ss, code); consoleExec("script" + code); continue; }   // run Squirrel code
         if (cmd == "quit") { A.running = false; return; }
     }
 }
@@ -544,6 +559,7 @@ int main(int argc, char** argv) {
     A.game = new Game(A.vfs, *A.ms);
     A.game->settings = &A.settings;
     A.game->initRender();
+    scriptConsoleHook() = [](const std::string& c) { consoleExec(c); };   // VScript SendToConsole (safe subset)
 
     if (!argScript.empty()) {
         std::ifstream f(argScript); std::string line;

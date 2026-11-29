@@ -18,6 +18,8 @@
 
 namespace rf {
 
+class ScriptSystem;   // script/vscript.h
+
 struct Settings {
     float fov = 90.f;              // horizontal at 4:3, Source-style
     float sensitivity = 2.5f;
@@ -89,6 +91,7 @@ public:
     Sim& sim() { return sim_; }
     Vfs& vfs() { return vfs_; }
     Audio* audio() { return audio_.get(); }   // sound system (src/audio/audio.h); created in initRender
+    ScriptSystem* scripts() { return scripts_.get(); }   // VScript VM for the loaded map (may be null)
     const WorldRenderer& world() const { return world_; }
 
 private:
@@ -131,6 +134,7 @@ private:
     Vec3 sampleLight(Vec3 p) const;   // linear light below/around a point (from world faces)
     Collision col_;
     Sim sim_;
+    std::shared_ptr<ScriptSystem> scripts_;   // VScript (src/script)
     std::unique_ptr<Audio> audio_;
     bool lastUse_ = false;
     Mat4 proj_;

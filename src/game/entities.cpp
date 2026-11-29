@@ -145,6 +145,7 @@ std::vector<Entity*> EntitySystem::findByName(const std::string& name, Entity* a
         else if (n == "!player" || n == "!pvsplayer" || n == "!picker") {
             auto p = findByClass("player"); if (!p.empty()) x = p[0];
         }
+        else if (n.rfind("!entid:", 0) == 0) x = byId(std::atoi(n.c_str() + 7));   // by handle (VScript EntFireByHandle)
         if (x && !x->removed) r.push_back(x);
         return r;
     }
