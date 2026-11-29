@@ -60,6 +60,8 @@ bool Game::loadMap(const std::string& name, std::string& err) {
         std::string e2;
         extra_ = BspExtra{};
         if (!loadBspExtra(*data, extra_, e2)) RF_LOG("bsp extra: %s", e2.c_str());
+        tree_ = BspTree{};
+        if (!loadBspTree(*data, tree_, e2)) RF_LOG("bsp tree: %s", e2.c_str());
     }
     dynLights_ = collectDynLights(bsp_.entities);
     world_.lights = &dynLights_;
@@ -585,6 +587,13 @@ namespace rf {
 
 // Linear light near a point: average lightmap of the closest lit world face below it (props use this as ambient).
 Vec3 Game::sampleLight(Vec3 p) const {
+    // Preferred: the map's baked per-leaf ambient cubes (what the game itself uses for props and objects).
+    Vec3 cube[6];
+    if (tree_.ambientCube(p, cube)) {
+        Vec3 side = (cube[0] + cube[1] + cube[2] + cube[3]) * 0.25f;
+        Vec3 l = cube[4] * 0.35f + side * 0.5f + cube[5] * 0.15f;
+        return vmax(l, Vec3{0.02f, 0.02f, 0.02f});
+    }
     Trace t = col_.line(p + Vec3{0, 0, 8}, p - Vec3{0, 0, 512}, MASK_PLAYERSOLID);
     Vec3 hit = t.fraction < 1 ? t.end : p;
     Vec3 n = t.fraction < 1 ? t.normal : Vec3{0, 0, 1};

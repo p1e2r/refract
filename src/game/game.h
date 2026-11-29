@@ -9,6 +9,7 @@
 #include "render/sky.h"
 #include "render/lights.h"
 #include "formats/bsp_extra.h"
+#include "formats/bsp_tree.h"
 #include "game/collision.h"
 #include <string>
 
@@ -97,6 +98,7 @@ private:
     void renderScene(int w, int h);
     OverlayRenderer overlays_;
     BspExtra extra_;
+    BspTree tree_;
     std::vector<ModelInstance> staticProps_;
     void buildStaticProps();
     Vec3 sampleLight(Vec3 p) const;   // linear light below/around a point (from world faces)
