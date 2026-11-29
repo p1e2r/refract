@@ -544,7 +544,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
             Vec3 ne = portalPoint(p, o, eyeP);
             Vec3 nf = portalDir(p, o, f), nl = portalDir(p, o, l), nu = portalDir(p, o, u);
             Mat4 nvp = proj_ * Mat4::view(ne, nf, nl, nu);
-            Vec4 nclip{o.f.x, o.f.y, o.f.z, dot(o.f, o.o) - 0.5f};
+            Vec4 nclip{o.f.x, o.f.y, o.f.z, dot(o.f, o.o) + 0.5f};
             // the far-depth fullscreen pass left color untouched; clear color inside to fog/sky
             fullscreen(0.05f, 0.06f, 0.07f, 1, true);
             renderLevel(nvp, ne, nf, nl, nu, nclip, level + 1, 1 - i);
