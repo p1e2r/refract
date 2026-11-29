@@ -68,7 +68,7 @@ Xf Sim::entityXf(const Entity& e) const {
 }
 
 void Sim::unload() {
-    movers_.clear(); trigs_.clear(); buttons_.clear(); objs_.clear(); ost_.clear();
+    movers_.clear(); trigs_.clear(); buttons_.clear(); objs_.clear(); ost_.clear(); anim_.clear();
     brushOut_.clear(); portals_.clear(); fizzOut_.clear(); modelToMover_.clear();
     ents.clear(); phys_.reset(); carried_ = -1; bsp_ = nullptr; game_ = nullptr; time_ = 0;
     pendingLevelChange.clear();
@@ -280,6 +280,7 @@ void Sim::registerInputs() {
     // portal gun permissions
     ents.onInput("weapon_portalgun", "enableportal1", [=](EntitySystem&, Entity&, const std::string&, Entity*, Entity*) { canFire[0] = true; return true; });
     ents.onInput("weapon_portalgun", "enableportal2", [=](EntitySystem&, Entity&, const std::string&, Entity*, Entity*) { canFire[1] = true; return true; });
+    registerAnimInputs();
 }
 
 // ------------------------------------------------------------------ helpers
@@ -647,6 +648,7 @@ void Sim::tick(float dt) {
     updatePhysics(dt);
     updateObjects(dt);
     updateButtons(dt);
+    animTick(dt);
     updateTriggers(dt);
     ents.update(dt);
     syncPortals();
@@ -711,6 +713,92 @@ bool Sim::scriptRemove(int entity) {
     if (ost_[i].body >= 0) { phys_->removeBody(ost_[i].body); ost_[i].body = -1; }
     if (ost_[i].staticBody >= 0) phys_->setEnabled(ost_[i].staticBody, false);
     return true;
+}
+
+// --- animation hooks
+Sim::AnimState& Sim::animOf(int i) {
+    if (anim_.size() < objs_.size()) anim_.resize(objs_.size());
+    AnimState& a = anim_[(size_t)i];
+    if (!a.init) {
+        a.init = true;
+        SimObject& o = objs_[(size_t)i];
+        if (Entity* e = ents.byId(o.entity)) {
+            o.body = e->getInt("body", o.body);
+            if (o.defaultAnim.empty()) o.defaultAnim = e->get("defaultanim", "");
+        }
+        if (o.sequence.empty()) o.sequence = o.defaultAnim;
+    }
+    return a;
+}
+
+static bool isFloorButtonClass(const std::string& c) {
+    return c == "prop_floor_button" || c == "prop_under_floor_button" || c == "prop_floor_cube_button" || c == "prop_floor_ball_button";
+}
+
+void Sim::animTick(float dt) {
+    for (size_t i = 0; i < objs_.size(); i++) {
+        SimObject& o = objs_[i];
+        AnimState& a = animOf((int)i);
+        bool door = o.classname == "prop_testchamber_door", btn = isFloorButtonClass(o.classname);
+        if (btn) o.sequence = o.activated ? "down" : "up";
+        if (o.sequence != a.last) {
+            a.last = o.sequence;
+            o.sequenceTime = (a.fresh && (door || btn)) ? 1e6f : 0.f;   // doors/buttons start at rest, not mid-animation
+        }
+        a.fresh = false;
+        o.sequenceTime += dt;
+        if (!o.defaultAnim.empty() && o.sequence != o.defaultAnim && animInfo) {
+            float dur = 0; bool loop = false;
+            if (animInfo(o, o.sequence, dur, loop) && !loop && o.sequenceTime >= dur) {
+                o.sequence = o.defaultAnim; a.last = o.sequence; o.sequenceTime = 0;
+            }
+        }
+    }
+}
+
+bool Sim::setAnimation(int entity, const std::string& seq) {
+    int i = objIndexByEntity(entity);
+    if (i < 0) return false;
+    animOf(i);
+    objs_[(size_t)i].sequence = seq;
+    anim_[(size_t)i].last = seq; objs_[(size_t)i].sequenceTime = 0;   // restart even when the name is unchanged
+    return true;
+}
+bool Sim::setDefaultAnimation(int entity, const std::string& seq) {
+    int i = objIndexByEntity(entity);
+    if (i < 0) return false;
+    animOf(i);
+    SimObject& o = objs_[(size_t)i];
+    bool wasDefault = o.sequence == o.defaultAnim;
+    o.defaultAnim = seq;
+    if (wasDefault) { o.sequence = seq; anim_[(size_t)i].last = seq; o.sequenceTime = 0; }
+    return true;
+}
+bool Sim::setBodyValue(int entity, int body) {
+    int i = objIndexByEntity(entity);
+    if (i < 0) return false;
+    animOf(i);
+    objs_[(size_t)i].body = body; objs_[(size_t)i].bodyGroups.clear();
+    return true;
+}
+bool Sim::setBodygroup(int entity, int group, int value) {
+    int i = objIndexByEntity(entity);
+    if (i < 0) return false;
+    animOf(i);
+    auto& v = objs_[(size_t)i].bodyGroups;
+    for (auto& p : v) if (p.first == group) { p.second = value; return true; }
+    v.emplace_back(group, value);
+    return true;
+}
+
+void Sim::registerAnimInputs() {
+    for (const char* cls : {"prop_dynamic", "prop_dynamic_override", "prop_static_override", "prop_testchamber_door", "prop_physics",
+                            "prop_physics_override", "prop_floor_button", "prop_button", "prop_under_button", "prop_under_floor_button",
+                            "prop_weighted_cube"}) {
+        ents.onInput(cls, "setanimation", [=](EntitySystem&, Entity& e, const std::string& p, Entity*, Entity*) { setAnimation(e.id, p); return true; });
+        ents.onInput(cls, "setdefaultanimation", [=](EntitySystem&, Entity& e, const std::string& p, Entity*, Entity*) { setDefaultAnimation(e.id, p); return true; });
+        ents.onInput(cls, "setbodygroup", [=](EntitySystem&, Entity& e, const std::string& p, Entity*, Entity*) { setBodyValue(e.id, std::atoi(p.c_str())); return true; });
+    }
 }
 
 } // namespace rf

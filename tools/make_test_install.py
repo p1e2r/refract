@@ -473,6 +473,10 @@ def build_map():
             '{\n"classname" "func_door"\n"model" "*3"\n"targetname" "rf_door"\n"origin" "0 0 0"\n"movedir" "-90 0 0"\n"speed" "200"\n"lip" "8"\n}\n'
             '{\n"classname" "prop_floor_button"\n"targetname" "rf_button"\n"origin" "300 600 0"\n"angles" "0 0 0"\n'
             '"OnPressed" "rf_door\x1bOpen\x1b\x1b0\x1b-1"\n"OnUnPressed" "rf_door\x1bClose\x1b\x1b0\x1b-1"\n}\n'
+            # animated props (models/test/hinge.mdl from tools/make_test_model.py; skipped when the model is not mounted)
+            '{\n"classname" "prop_dynamic"\n"targetname" "rf_hinge"\n"model" "models/test/hinge.mdl"\n"origin" "700 420 0"\n"DefaultAnim" "idle"\n}\n'
+            '{\n"classname" "prop_dynamic"\n"targetname" "rf_hinge2"\n"model" "models/test/hinge.mdl"\n"origin" "780 420 0"\n"body" "1"\n"DefaultAnim" "idle"\n}\n'
+            '{\n"classname" "prop_testchamber_door"\n"targetname" "rf_hdoor"\n"model" "models/test/hinge.mdl"\n"origin" "700 250 0"\n}\n'
             '{\n"classname" "logic_auto"\n"OnMapSpawn" "rf_relay,Trigger,,0,-1"\n}\n'
             '{\n"classname" "logic_relay"\n"targetname" "rf_relay"\n"OnTrigger" "rf_relay,FireUser1,,0.5,-1"\n}\n')
     return b, models, ents.encode() + b"\0"

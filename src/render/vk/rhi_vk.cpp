@@ -61,7 +61,7 @@ namespace {
 constexpr int kFrames = 2;
 constexpr VkDeviceSize kUboRing = 32ull << 20;     // per frame
 constexpr VkDeviceSize kVtxRing = 8ull << 20;      // per frame
-constexpr VkDeviceSize kUboRange = 512;            // descriptor range for both uniform slots (>= sizeof(PassUniforms))
+constexpr VkDeviceSize kUboRange = 8192;           // descriptor range for both uniform slots (>= PassUniforms; skinned models put a 128-bone palette in Draw)
 
 struct VkTex : Texture {
     VkImage image = VK_NULL_HANDLE;

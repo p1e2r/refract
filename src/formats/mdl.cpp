@@ -1,5 +1,6 @@
 // Source model reader (.mdl v44-49 + .vvd v4 + .dx90.vtx v7). Clean-room, written from format knowledge.
 #include "formats/mdl.h"
+#include "formats/mdl_anim.h"
 #include <cstring>
 
 namespace rf {
@@ -35,13 +36,14 @@ struct Rd {
 
 struct MeshRef { int material; int vertOff; int numVerts; };
 struct ModelRef { bool present = false; int baseVert = 0; std::vector<MeshRef> meshes; };
+struct PartRef { std::vector<ModelRef> models; };
 
 constexpr int kVertSize = 48;
 
 bool fail(std::string& err, const std::string& m) { err = m; return false; }
 
 // Parse the VTX with a given strip-group/strip stride. Commits to `out` only on full success.
-bool parseVtx(const Rd& r, int sgStride, int stripStride, const std::vector<ModelRef>& parts,
+bool parseVtx(const Rd& r, int sgStride, int stripStride, const std::vector<PartRef>& parts,
               size_t vertexCount, std::vector<std::vector<uint32_t>>& out,
               std::vector<std::vector<uint32_t>>& vtxOut, std::string& err) {
     bool ok = true;
@@ -51,22 +53,28 @@ bool parseVtx(const Rd& r, int sgStride, int stripStride, const std::vector<Mode
     if (!r.range(bpOff, numBodyParts, 8)) return fail(err, "vtx: bad body part table");
     std::vector<std::vector<uint32_t>> result, vtxResult;
     for (int bi = 0; bi < numBodyParts; bi++) {
-        if (!parts[bi].present) continue;
+        bool any = false;
+        for (auto& pm : parts[bi].models) any |= pm.present;
+        if (!any) continue;
         int64_t bp = int64_t(bpOff) + int64_t(bi) * 8;
         int32_t numModels = r.i32(bp, ok), modelOff = r.i32(bp + 4, ok);
-        if (!ok || numModels < 1 || !r.range(bp + modelOff, numModels, 8)) return fail(err, "vtx: bad model table");
-        int64_t md = bp + modelOff;
+        if (!ok || numModels < int32_t(parts[bi].models.size()) || !r.range(bp + modelOff, numModels, 8))
+            return fail(err, "vtx: bad model table");
+      for (int mo = 0; mo < int(parts[bi].models.size()); mo++) {
+        const ModelRef& pm = parts[bi].models[size_t(mo)];
+        if (!pm.present) continue;
+        int64_t md = bp + modelOff + int64_t(mo) * 8;
         int32_t numLods = r.i32(md, ok), lodOff = r.i32(md + 4, ok);
         if (!ok || numLods < 1 || !r.range(md + lodOff, numLods, 12)) return fail(err, "vtx: bad lod table");
         int64_t lod = md + lodOff;
         int32_t numMeshes = r.i32(lod, ok), meshOff = r.i32(lod + 4, ok);
-        if (!ok || numMeshes != int32_t(parts[bi].meshes.size())) return fail(err, "vtx: mesh count mismatch");
+        if (!ok || numMeshes != int32_t(pm.meshes.size())) return fail(err, "vtx: mesh count mismatch");
         if (!r.range(lod + meshOff, numMeshes, 9)) return fail(err, "vtx: bad mesh table");
         for (int mi = 0; mi < numMeshes; mi++) {
             int64_t me = lod + meshOff + int64_t(mi) * 9;
             int32_t numSg = r.i32(me, ok), sgOff = r.i32(me + 4, ok);
             if (!ok || numSg < 0 || !r.range(me + sgOff, numSg, sgStride)) return fail(err, "vtx: bad strip group table");
-            const MeshRef& mr = parts[bi].meshes[mi];
+            const MeshRef& mr = pm.meshes[mi];
             std::vector<uint32_t> idxOut, vtxMap;
             for (int si = 0; si < numSg; si++) {
                 int64_t sg = me + sgOff + int64_t(si) * sgStride;
@@ -80,7 +88,7 @@ bool parseVtx(const Rd& r, int sgStride, int stripStride, const std::vector<Mode
                 for (int v = 0; v < nv; v++) {
                     uint16_t orig = r.u16(sg + vo + int64_t(v) * 9 + 4, ok);
                     if (mr.numVerts > 0 && orig >= mr.numVerts) return fail(err, "vtx: vertex id beyond mesh vertex count");
-                    int64_t fin = int64_t(parts[bi].baseVert) + mr.vertOff + orig;
+                    int64_t fin = int64_t(pm.baseVert) + mr.vertOff + orig;
                     if (fin < 0 || size_t(fin) >= vertexCount) return fail(err, "vtx: vertex id beyond vvd vertex count");
                     gv[size_t(v)] = uint32_t(fin);
                 }
@@ -116,6 +124,7 @@ bool parseVtx(const Rd& r, int sgStride, int stripStride, const std::vector<Mode
             result.push_back(std::move(idxOut));
             vtxResult.push_back(std::move(vtxMap));
         }
+      }
     }
     out = std::move(result);
     vtxOut = std::move(vtxResult);
@@ -178,7 +187,11 @@ bool loadMdl(Vfs& vfs, const std::string& pathIn, MdlModel& out, std::string& er
         if (bone.parent < -1 || bone.parent >= numBones) return fail(err, "mdl: bad bone parent");
         bone.pos = m.vec3(b + 32, ok);
         for (int k = 0; k < 4; k++) bone.quat[k] = m.f32(b + 44 + k * 4, ok);
+        bone.rot = m.vec3(b + 60, ok);
+        bone.posScale = m.vec3(b + 72, ok);
+        bone.rotScale = m.vec3(b + 84, ok);
         for (int k = 0; k < 12; k++) bone.poseToBone[k] = m.f32(b + 96 + k * 4, ok);
+        bone.flags = uint32_t(m.i32(b + 160, ok));
         if (!ok) return fail(err, "mdl: truncated bone");
         out.bones.push_back(std::move(bone));
     }
@@ -247,30 +260,42 @@ bool loadMdl(Vfs& vfs, const std::string& pathIn, MdlModel& out, std::string& er
         }
     }
 
-    // ---- body parts (model 0 only) ----
+    // ---- body parts (every model; the renderer picks one per part from the "body" value) ----
     if (numBody < 0 || !m.range(bodyIdx, numBody, 16)) return fail(err, "mdl: bodypart table out of range");
-    std::vector<ModelRef> parts(static_cast<size_t>(numBody));
-    std::vector<int> meshMat; // skin-applied material per mesh, in VTX walk order
+    std::vector<PartRef> parts(static_cast<size_t>(numBody));
+    struct MeshOwner { int mat, part, model; };
+    std::vector<MeshOwner> meshMat; // skin-applied material per mesh, in VTX walk order
     for (int bi = 0; bi < numBody; bi++) {
         int64_t bp = int64_t(bodyIdx) + int64_t(bi) * 16;
-        int32_t nModels = m.i32(bp + 4, ok), modelIdx = m.i32(bp + 12, ok);
-        if (!ok || nModels < 0) return fail(err, "mdl: bad bodypart");
-        if (nModels == 0) continue;
+        int32_t nameOff = m.i32(bp, ok), nModels = m.i32(bp + 4, ok), bodyBase = m.i32(bp + 8, ok), modelIdx = m.i32(bp + 12, ok);
+        if (!ok || nModels < 0 || nModels > 4096) return fail(err, "mdl: bad bodypart");
+        MdlBodyPart bpOut;
+        m.cstr(bp + nameOff, bpOut.name);
+        bpOut.base = bodyBase > 0 ? bodyBase : 1;
+        if (nModels == 0) { out.bodyParts.push_back(std::move(bpOut)); continue; }
         if (!m.range(bp + modelIdx, nModels, 148)) return fail(err, "mdl: model table out of range");
-        int64_t md = bp + modelIdx;
-        int32_t nMeshes = m.i32(md + 72, ok), meshIdx = m.i32(md + 76, ok), vertIdx = m.i32(md + 84, ok);
-        if (!ok || nMeshes < 0 || vertIdx < 0 || vertIdx % kVertSize != 0) return fail(err, "mdl: bad model");
-        if (!m.range(md + meshIdx, nMeshes, 116)) return fail(err, "mdl: mesh table out of range");
-        ModelRef& mr = parts[size_t(bi)];
-        mr.present = true;
-        mr.baseVert = vertIdx / kVertSize;
-        for (int k = 0; k < nMeshes; k++) {
-            int64_t me = md + meshIdx + int64_t(k) * 116;
-            int32_t mat = m.i32(me, ok), nv = m.i32(me + 8, ok), vo = m.i32(me + 12, ok);
-            if (!ok || mat < 0 || mat >= numSkinRef || nv < 0 || vo < 0) return fail(err, "mdl: bad mesh");
-            mr.meshes.push_back({mat, vo, nv});
-            meshMat.push_back(out.skins[0][size_t(mat)]);
+        parts[size_t(bi)].models.resize(size_t(nModels));
+        for (int mo = 0; mo < nModels; mo++) {
+            int64_t md = bp + modelIdx + int64_t(mo) * 148;
+            char mn[65] = {0};
+            std::memcpy(mn, m.d + md, 64);
+            bpOut.models.push_back(mn);
+            int32_t nMeshes = m.i32(md + 72, ok), meshIdx = m.i32(md + 76, ok), vertIdx = m.i32(md + 84, ok);
+            if (!ok || nMeshes < 0 || vertIdx < 0 || vertIdx % kVertSize != 0) return fail(err, "mdl: bad model");
+            if (nMeshes == 0) continue;
+            if (!m.range(md + meshIdx, nMeshes, 116)) return fail(err, "mdl: mesh table out of range");
+            ModelRef& mr = parts[size_t(bi)].models[size_t(mo)];
+            mr.present = true;
+            mr.baseVert = vertIdx / kVertSize;
+            for (int k = 0; k < nMeshes; k++) {
+                int64_t me = md + meshIdx + int64_t(k) * 116;
+                int32_t mat = m.i32(me, ok), nv = m.i32(me + 8, ok), vo = m.i32(me + 12, ok);
+                if (!ok || mat < 0 || mat >= numSkinRef || nv < 0 || vo < 0) return fail(err, "mdl: bad mesh");
+                mr.meshes.push_back({mat, vo, nv});
+                meshMat.push_back({out.skins[0][size_t(mat)], bi, mo});
+            }
         }
+        out.bodyParts.push_back(std::move(bpOut));
     }
 
     // ---- VVD ----
@@ -350,10 +375,18 @@ bool loadMdl(Vfs& vfs, const std::string& pathIn, MdlModel& out, std::string& er
     for (size_t i = 0; i < meshIdxs.size(); i++) {
         if (meshIdxs[i].empty()) continue;
         MdlMesh mm;
-        mm.material = meshMat[i];
+        mm.material = meshMat[i].mat;
+        mm.bodyPart = meshMat[i].part;
+        mm.model = meshMat[i].model;
         mm.indices = std::move(meshIdxs[i]);
         mm.vtxToVertex = std::move(meshVtx[i]);
         out.meshes.push_back(std::move(mm));
+    }
+    // ---- animation (never fatal: models without usable animation data render in their bind pose)
+    if (numBones > 1 || numSeq > 0) {
+        auto shared = std::make_shared<const Bytes>(std::move(*mdlB));
+        auto set = loadMdlAnimations(vfs, base, shared);
+        if (set && !set->sequences.empty()) out.anim = std::move(set);
     }
     err.clear();
     return true;

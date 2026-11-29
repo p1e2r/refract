@@ -98,6 +98,15 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     dynLights_ = collectDynLights(bsp_.entities);
     world_.lights = &dynLights_;
     models_.lights = &dynLights_;
+    sim_.animInfo = [this](const SimObject& o, const std::string& seq, float& dur, bool& loop) {   // for DefaultAnim fallback
+        GpuModel* g = models_.get(vfs_, ms_, o.model);
+        if (!g->ok || !g->anim) return false;
+        int s = g->findSequence(seq);
+        if (s < 0) return false;
+        const MdlSequence& sq = g->anim->sequences[(size_t)s];
+        dur = sq.duration(); loop = sq.looping();
+        return true;
+    };
     world_.loadCubemaps(extra_, vfs_, name);
     stage("cubemaps");
     sky_.load(ms_, bsp_.entities.empty() ? std::string() : bsp_.entities[0].get("skyname"));
@@ -640,6 +649,46 @@ void Game::refreshSimInstances() {
     for (const SimObject& o : sim_.objects()) {
         if (!o.visible || o.model.empty()) continue;
         GpuModel* g = models_.get(vfs_, ms_, o.model);
+// Which model sequence an object plays and at what cycle (0..1). Doors and buttons: "open"/"close" and "down"/"up"
+// (falling back to a sequence whose label contains the word; a model with only one of the pair plays it reversed),
+// driven by SimObject::open so the animation matches collision. Everything else: SimObject::sequence by label or
+// activity, advanced by sequenceTime; no/unknown sequence = the model's first sequence.
+struct SimSeqChoice { int seq = -1; float cycle = 0; bool looping = false; float duration = 0; };
+static SimSeqChoice chooseSimSequence(const GpuModel& g, const SimObject& o) {
+    SimSeqChoice c;
+    if (!g.anim || g.anim->sequences.empty()) return c;
+    auto find = [&](const char* w) { int s = g.findSequence(w); return s >= 0 ? s : g.findSequenceContaining(w); };
+    const std::string& n = o.sequence;
+    bool door = o.classname == "prop_testchamber_door";
+    if (door || n == "down" || n == "up") {
+        const char* fwd = door ? "open" : "down"; const char* back = door ? "close" : "up";
+        int sf = find(fwd), sb = find(back);
+        bool wantFwd = door ? n != "close" : n == "down";
+        if (door || (sf >= 0 || sb >= 0)) {
+            if (wantFwd && sf >= 0) { c.seq = sf; c.cycle = door ? o.open : 0; }
+            else if (!wantFwd && sb >= 0) { c.seq = sb; c.cycle = door ? 1.f - o.open : 0; }
+            else if (sf >= 0) { c.seq = sf; c.cycle = door ? o.open : (wantFwd ? 0.f : 1.f); }   // only "open": play it reversed
+            else if (sb >= 0) { c.seq = sb; c.cycle = door ? 1.f - o.open : (wantFwd ? 1.f : 0.f); }
+            if (c.seq >= 0) {
+                if (!door) {   // buttons: time-driven, reversed when only one direction exists
+                    bool rev = (wantFwd && sf < 0) || (!wantFwd && sb < 0);
+                    float t = sequenceCycleAt(g.anim->sequences[(size_t)c.seq], o.sequenceTime);
+                    c.cycle = rev ? 1.f - t : t;
+                }
+                c.looping = false; c.duration = g.anim->sequences[(size_t)c.seq].duration();
+                return c;
+            }
+        }
+    }
+    int s = n.empty() ? -1 : g.findSequence(n);
+    if (s < 0 && !n.empty()) s = g.findSequenceContaining(n);
+    if (s < 0) s = 0;
+    const MdlSequence& sq = g.anim->sequences[(size_t)s];
+    c.seq = s; c.looping = sq.looping(); c.duration = sq.duration();
+    c.cycle = sequenceCycleAt(sq, o.sequenceTime);
+    return c;
+}
+
         if (!g->ok) continue;
         ModelInstance mi;
         mi.model = g; mi.xform = o.mat; mi.skin = o.skin;
@@ -649,6 +698,9 @@ void Game::refreshSimInstances() {
         simInstances_.push_back(mi);
     }
 }
+        mi.body = o.body;
+        for (auto& bg : o.bodyGroups) mi.body = g->withBodygroup(mi.body, bg.first, bg.second);
+        if (g->skinnable) { SimSeqChoice c = chooseSimSequence(*g, o); poseInstance(mi, c.seq, c.cycle); }
 
 void Game::render(int w, int h) {
     refreshSimInstances();
@@ -721,7 +773,7 @@ Vec3 Game::sampleLight(Vec3 p) const {
     return vmax(l * 1.2f, Vec3{0.04f, 0.04f, 0.04f});
 }
 
-void Game::addDebugProp(const std::string& model, Vec3 o, Vec3 a) {
+void Game::addDebugProp(const std::string& model, Vec3 o, Vec3 a, const std::string& seq, float cycle, int body, float poseParam, int skin) {
     GpuModel* g = models_.get(vfs_, ms_, model);
     if (!g->ok) return;
     ModelInstance mi; mi.model = g; mi.xform = sourceTransform(o, a); mi.ambient = sampleLight(o + Vec3{0, 0, 4});
@@ -732,6 +784,13 @@ void Game::addDebugProp(const std::string& model, Vec3 o, Vec3 a) {
 void Game::buildStaticProps() {
     staticProps_.clear();
     const auto& sp = extra_.staticProps;
+    mi.body = body; mi.skin = skin;
+    if (g->skinnable) {
+        int s = seq.empty() ? 0 : g->findSequence(seq);
+        if (s < 0 && !seq.empty()) s = std::atoi(seq.c_str());   // numeric index
+        float pp[8] = {poseParam, poseParam, poseParam, poseParam, poseParam, poseParam, poseParam, poseParam};
+        poseInstance(mi, s, cycle, pp);
+    }
     int ok = 0;
     for (const StaticProp& p : sp.props) {
         if (p.model < 0 || p.model >= (int)sp.models.size()) continue;

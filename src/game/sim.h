@@ -18,8 +18,10 @@
 #include "game/entities.h"
 #include "game/physics.h"
 #include "game/transform.h"
+#include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rf {
@@ -51,6 +53,9 @@ struct SimObject {
     std::string sequence;     // animation name requested by I/O (SetAnimation / DefaultAnim), may be empty
     float sequenceTime = 0;   // seconds since `sequence` was set
     float open = 0;           // 0..1: chamber door open amount, button press depth
+    int body = 0;             // bodygroup value ("body" keyvalue / SetBodyGroup), see animation hooks
+    std::vector<std::pair<int, int>> bodyGroups;   // SetBodygroup(group, value) requests, applied after `body`
+    std::string defaultAnim;  // prop_dynamic DefaultAnim: played again when a one-shot SetAnimation sequence ends
     Vec3 halfExtents{0, 0, 0};// collision box half extents (dynamic/solid objects), 0 if none
 };
 
@@ -125,10 +130,24 @@ public:
     bool scriptSetModel(int entity, const std::string& model);
     bool scriptRemove(int entity);                             // Destroy(): hide the object and drop its body
 
+    // --- animation hooks (prop_dynamic DefaultAnim / SetAnimation / SetDefaultAnimation, bodygroups; tail of sim.cpp)
+    // Sim only tracks names and timing (SimObject::sequence / sequenceTime / body); Game maps them onto the model's
+    // sequences. Game installs `animInfo` so a finished one-shot sequence can fall back to the default animation.
+    std::function<bool(const SimObject&, const std::string& seq, float& duration, bool& looping)> animInfo;
+    bool setAnimation(int entity, const std::string& seq);          // restarts at time 0
+    bool setDefaultAnimation(int entity, const std::string& seq);   // also plays it when nothing else is playing
+    bool setBodyValue(int entity, int body);                        // clears per-group requests
+    bool setBodygroup(int entity, int group, int value);
+
     struct Mover;
     struct Trig;
     struct Button;
 private:
+    struct AnimState { bool init = false, fresh = true; std::string last; };
+    std::vector<AnimState> anim_;
+    AnimState& animOf(int objIndex);
+    void animTick(float dt);
+    void registerAnimInputs();
     void spawnAll();
     void registerInputs();
     void updateMovers(float dt);

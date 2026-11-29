@@ -411,7 +411,17 @@ void runScript(Input& in) {
         if (cmd == "wait") { ss >> A.waitFrames; return; }
         if (cmd == "fwd") { ss >> A.holdFwd; return; }
         if (cmd == "noclip") { int v; ss >> v; A.game->noclip = v; continue; }
-        if (cmd == "prop") { std::string m; Vec3 o, a; ss >> m >> o.x >> o.y >> o.z >> a.x >> a.y >> a.z; A.game->addDebugProp(m, o, a); continue; }
+        if (cmd == "prop") {   // prop <model> x y z pitch yaw roll [seq=<name|index>] [cycle=0..1] [body=N] [pp=<pose param>] [skin=N]
+            std::string m, kv, seq; Vec3 o, a; float cyc = 0, pp = 0; int body = 0, skin = 0;
+            ss >> m >> o.x >> o.y >> o.z >> a.x >> a.y >> a.z;
+            while (ss >> kv) {
+                size_t eq = kv.find('=');
+                if (eq == std::string::npos) continue;
+                std::string k = kv.substr(0, eq), v = kv.substr(eq + 1);
+                if (k == "seq") seq = v; else if (k == "cycle") cyc = (float)std::atof(v.c_str()); else if (k == "body") body = std::atoi(v.c_str());
+                else if (k == "pp") pp = (float)std::atof(v.c_str()); else if (k == "skin") skin = std::atoi(v.c_str());
+            }
+            A.game->addDebugProp(m, o, a, seq, cyc, body, pp, skin); continue; }
         if (cmd == "shoot") { std::string w; ss >> w; if (w == "blue") in.fireBlue = true; else in.fireOrange = true; return; }
         if (cmd == "shot") { std::string f; ss >> f; saveScreenshot(f); return; }   // captures the frame rendered next
         if (cmd == "print") { Vec3 o = A.game->origin; RF_LOG("STATE map %s pos %.1f %.1f %.1f yaw %.1f pitch %.1f teleports %d blue %d orange %d",

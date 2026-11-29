@@ -71,6 +71,10 @@ Refract plays the sounds from your own install: WAV (PCM, Microsoft/IMA ADPCM, l
 
 Map scripts run on an embedded Squirrel 3.2 VM, loaded from `scripts/vscripts/` in your own install: `mapspawn.nut` and (if present) `maps/<map>.nut` at map load, entity `vscripts` / `thinkfunction` keys, `logic_script` (`EntityGroup` from `Group00`..`Group15`), and the `RunScriptFile` / `RunScriptCode` / `CallScriptFunction` inputs. The script API (`printl`, `EntFire`, `Entities.FindByName`, entity handle methods, `Vector`, ...) is a clean-room reimplementation from the publicly documented names (`src/script/`). Script errors are logged with file:line and never stop the game. Console: `script <code>`, `script_execute <file>`; test scripts: `vscript <code>`.
 
+## Model animation
+
+`.mdl` sequences, animation descs (inline and external `.ani` blocks, sections, RLE tracks, raw/packed rotations and positions), blend grids with pose parameters, delta sequences and `$includemodel` animations are decoded in `src/formats/mdl_anim.*` and skinned on the GPU (up to 3 weights per vertex, 128 bones; static props keep the unskinned fast path). Chamber doors play `open`/`close`, floor buttons `down`/`up` (or a sequence whose label contains the word), `prop_dynamic` honours `DefaultAnim`, `body` and the `SetAnimation` / `SetDefaultAnimation` / `SetBodyGroup` inputs. Test script command: `prop <model> x y z pitch yaw roll [seq=<name|index>] [cycle=0..1] [body=N] [pp=<pose param>] [skin=N]`.
+
 ## Checking your game files
 
 `refract --check` (or **Check game files** in the launcher) loads every map and everything it references through all of Refract's parsers without rendering, and writes a summary of anything that failed to `refract.log` in the data folder (**Open data folder** in the launcher). If you hit problems, that log is the most useful thing to send. `refract --check sp_a1_intro1,sp_a2_laser_intro` checks just those maps.

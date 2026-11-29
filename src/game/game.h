@@ -85,7 +85,7 @@ public:
     Vec3 hullMins() const { return {-16, -16, 0}; }
     Vec3 hullMaxs() const { return {16, 16, ducked ? 36.f : 72.f}; }
     bool firePortal(int which, Vec3 start, Vec3 dir);
-    void addDebugProp(const std::string& model, Vec3 origin, Vec3 angles);   // testing aid
+    void addDebugProp(const std::string& model, Vec3 origin, Vec3 angles, const std::string& seq = "", float cycle = 0, int body = 0, float poseParam = 0, int skin = 0);   // testing aid
     const Bsp& bsp() const { return bsp_; }
     const Collision& collision() const { return col_; }
     Sim& sim() { return sim_; }
