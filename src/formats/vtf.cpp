@@ -192,7 +192,11 @@ void decodeDxt(TexFormat fmt, const uint8_t* blocks, int w, int h, uint8_t* out)
 }
 
 std::optional<VtfImage> loadVtf(const uint8_t* data, size_t size, int maxDim, bool forceRGBA) {
-    if (!data || size < 64 || maxDim < 1) return std::nullopt;
+    return loadVtfFace(data, size, 0, maxDim, forceRGBA);
+}
+
+std::optional<VtfImage> loadVtfFace(const uint8_t* data, size_t size, int face, int maxDim, bool forceRGBA) {
+    if (!data || size < 64 || maxDim < 1 || face < 0) return std::nullopt;
     if (std::memcmp(data, "VTF\0", 4) != 0) return std::nullopt;
     uint32_t major = rd32(data + 4), minor = rd32(data + 8);
     if (major != 7 || minor > 5) return std::nullopt;
@@ -243,6 +247,7 @@ std::optional<VtfImage> loadVtf(const uint8_t* data, size_t size, int maxDim, bo
 
     uint32_t faces = 1;
     if (flags & 0x4000u) faces = (minor <= 4 && firstFrame == 0xFFFF) ? 7 : 6;
+    if (uint32_t(face) >= faces) return std::nullopt;
 
     // Compute offset of frame0/face0/slice0 for each mip. Stored smallest to largest.
     auto mipDim = [](uint32_t d, uint32_t l) { return std::max<uint32_t>(1, d >> l); };
@@ -281,12 +286,13 @@ std::optional<VtfImage> loadVtf(const uint8_t* data, size_t size, int maxDim, bo
     if (start < 0) start = int(mipCount) - 1;
 
     for (int l = start; l < int(mipCount); l++) {
-        if (offs[l] == UINT64_MAX || offs[l] + sizes[l] > size) {
+        uint64_t faceOff = offs[l] == UINT64_MAX ? UINT64_MAX : offs[l] + uint64_t(face) * mipDim(depth, uint32_t(l)) * sizes[l];
+        if (faceOff == UINT64_MAX || faceOff + sizes[l] > size) {
             if (img.mips.empty()) return std::nullopt;
             break;
         }
         uint32_t mw = mipDim(width, uint32_t(l)), mh = mipDim(height, uint32_t(l));
-        const uint8_t* src = data + offs[l];
+        const uint8_t* src = data + faceOff;
         TexMip m;
         m.width = int(mw); m.height = int(mh);
         if (isDxt(fmt)) {

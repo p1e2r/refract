@@ -22,6 +22,14 @@ struct Material {
     bool water = false;
     float alpha = 1.f;
     float color[3] = {1, 1, 1};
+    unsigned bump = 0;           // $bumpmap / $normalmap (tangent space, DirectX-style)
+    bool hasEnvmap = false;      // $envmap (env_cubemap -> nearest map cubemap)
+    float envTint[3] = {1, 1, 1};
+    bool envMaskInBaseAlpha = false;   // $basealphaenvmapmask
+    bool envMaskInNormalAlpha = false; // $normalmapalphaenvmapmask
+    bool selfIllum = false;      // $selfillum (mask in base alpha)
+    bool noCull = false;         // $nocull
+    bool decal = false;          // $decal
 };
 
 class MaterialSystem {

@@ -1,0 +1,22 @@
+#pragma once
+// info_overlay decals baked into the BSP (signs, floor markings, grime). Clean-room implementation.
+#include "formats/bsp_extra.h"
+#include "render/materials.h"
+#include "render/world.h"
+
+namespace rf {
+
+class OverlayRenderer {
+public:
+    void init();
+    void build(const Bsp& bsp, const BspExtra& extra, MaterialSystem& ms, const WorldRenderer& world);
+    void destroy();
+    void draw(const Mat4& vp, Vec4 clip, float exposure);
+    int count() const { return (int)batches_.size(); }
+private:
+    struct Batch { Material* mat; int first, count; int order; };
+    unsigned prog_ = 0, vao_ = 0, vbo_ = 0;
+    std::vector<Batch> batches_;
+};
+
+} // namespace rf

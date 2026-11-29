@@ -247,6 +247,7 @@ void runScript(Input& in) {
         if (cmd == "wait") { ss >> A.waitFrames; return; }
         if (cmd == "fwd") { ss >> A.holdFwd; return; }
         if (cmd == "noclip") { int v; ss >> v; A.game->noclip = v; continue; }
+        if (cmd == "prop") { std::string m; Vec3 o, a; ss >> m >> o.x >> o.y >> o.z >> a.x >> a.y >> a.z; A.game->addDebugProp(m, o, a); continue; }
         if (cmd == "shoot") { std::string w; ss >> w; if (w == "blue") in.fireBlue = true; else in.fireOrange = true; return; }
         if (cmd == "shot") { std::string f; ss >> f; saveScreenshot(f); continue; }
         if (cmd == "print") { Vec3 o = A.game->origin; RF_LOG("STATE pos %.1f %.1f %.1f yaw %.1f pitch %.1f teleports %d blue %d orange %d",
@@ -258,7 +259,7 @@ void runScript(Input& in) {
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string argMap, argRoot, argScript, argImport;
+    std::string argMap, argRoot, argScript, argImport; std::vector<std::string> argMounts;
     int argW = 1600, argH = 900;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -267,6 +268,7 @@ int main(int argc, char** argv) {
         else if (a == "--root") argRoot = next();
         else if (a == "--script") argScript = next();
         else if (a == "--import") argImport = next();
+        else if (a == "--mount") argMounts.push_back(next());
         else if (a == "--size") { argW = std::atoi(next().c_str()); argH = std::atoi(next().c_str()); }
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) { RF_LOG("SDL_Init: %s", SDL_GetError()); return 1; }
@@ -303,6 +305,7 @@ int main(int argc, char** argv) {
     }
     A.gameRoot = argRoot.empty() ? loadSavedGameRoot() : argRoot;
     mountGame();
+    for (auto& m : argMounts) { auto mm = mountDirectory(m); if (mm) A.vfs.add(std::move(mm), "extra"); }
     A.ms = new MaterialSystem(A.vfs);
     A.ms->init();
     A.game = new Game(A.vfs, *A.ms);

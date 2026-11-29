@@ -158,6 +158,23 @@ Material* MaterialSystem::get(const std::string& nameIn) {
     else if (!bt.empty()) {
         GpuTexture ti; m->base = loadTexture(bt, &ti); m->texW = ti.w; m->texH = ti.h;
     } else m->base = white_;
+    std::string bm = s.get("$bumpmap"); if (bm.empty()) bm = s.get("$normalmap");
+    if (!bm.empty()) { unsigned id = loadTexture(bm); if (id != missing_) m->bump = id; }
+    std::string em = s.get("$envmap");
+    if (!em.empty()) {
+        m->hasEnvmap = true;
+        std::string t = s.get("$envmaptint");
+        float r, g, b;
+        if (!t.empty() && (std::sscanf(t.c_str(), "[%f %f %f]", &r, &g, &b) == 3 || std::sscanf(t.c_str(), "{%f %f %f}", &r, &g, &b) == 3)) {
+            if (t[0] == '{') { r /= 255; g /= 255; b /= 255; }
+            m->envTint[0] = r; m->envTint[1] = g; m->envTint[2] = b;
+        } else if (!t.empty()) { float v = (float)std::atof(t.c_str()); m->envTint[0] = m->envTint[1] = m->envTint[2] = v; }
+        m->envMaskInBaseAlpha = flag("$basealphaenvmapmask");
+        m->envMaskInNormalAlpha = flag("$normalmapalphaenvmapmask");
+    }
+    m->selfIllum = flag("$selfillum");
+    m->noCull = flag("$nocull");
+    m->decal = flag("$decal");
     std::string bt2 = s.get("$basetexture2");
     if (m->blend && !bt2.empty()) m->base2 = loadTexture(bt2);
     if (!m->base2) m->base2 = m->base;

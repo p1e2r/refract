@@ -34,6 +34,9 @@ struct VtfImage {
 // Returns nullopt on malformed input. Never reads out of bounds.
 std::optional<VtfImage> loadVtf(const uint8_t* data, size_t size, int maxDim = 4096, bool forceRGBA = false);
 
+// Same as loadVtf but for cubemap face `face` (0..5: +X? order as stored: right, left, back, front, up, down).
+std::optional<VtfImage> loadVtfFace(const uint8_t* data, size_t size, int face, int maxDim = 4096, bool forceRGBA = false);
+
 // CPU DXT decode helpers (also used as GL fallback). out = w*h*4 RGBA8.
 void decodeDxt(TexFormat fmt, const uint8_t* blocks, int w, int h, uint8_t* out);
 

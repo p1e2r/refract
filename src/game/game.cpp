@@ -58,6 +58,14 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     ms_.maxTexDim = settings ? settings->maxTexDim : 1024;
     world_.build(bsp_, ms_);
     col_.build(bsp_);
+    {
+        std::string e2;
+        extra_ = BspExtra{};
+        if (!loadBspExtra(*data, extra_, e2)) RF_LOG("bsp extra: %s", e2.c_str());
+        models_.clear();
+        overlays_.build(bsp_, extra_, ms_, world_);
+        buildStaticProps();
+    }
     mapName = name;
     // spawn
     origin = {0, 0, 0}; yaw = 0; pitch = 0;
@@ -83,6 +91,8 @@ bool Game::loadMap(const std::string& name, std::string& err) {
 
 void Game::unload() {
     world_.destroy();
+    overlays_.destroy();
+    staticProps_.clear();
     bsp_ = Bsp{};
     loaded_ = false;
 }
@@ -429,6 +439,8 @@ uniform vec4 uColor; out vec4 frag; void main(){ frag = uColor; }
 
 void Game::initRender() {
     world_.initShaders();
+    models_.init();
+    overlays_.init();
     portalProg_ = compileProgram(kPortalVS, kPortalFS, "portal");
     fsProg_ = compileProgram(kFsVS, kFsFS, "fullscreen");
     glGenVertexArrays(1, &portalVao_); glBindVertexArray(portalVao_);
@@ -492,6 +504,11 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     glStencilFunc(GL_EQUAL, level, 0xFF);
     glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
     world_.draw(vp, eyeP, clip, false);
+    {
+        float ex = settings ? settings->exposure : 1.f;
+        models_.draw(staticProps_, vp, eyeP, clip, false, ms_, ex);
+        overlays_.draw(vp, clip, ex);
+    }
 
     bool both = portals[0].placed && portals[1].placed;
     for (int i = 0; i < 2 && both; i++) {
@@ -544,6 +561,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     }
 
     world_.draw(vp, eyeP, clip, true);
+    models_.draw(staticProps_, vp, eyeP, clip, true, ms_, settings ? settings->exposure : 1.f);
 
     // rims + closed portals (only one placed)
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE);
@@ -579,6 +597,72 @@ void Game::render(int w, int h) {
     Mat4 vp = proj_ * Mat4::view(e, f, l, u);
     renderLevel(vp, e, f, l, u, Vec4{0, 0, 0, -1e9f}, 0, -1);
     glDisable(GL_STENCIL_TEST);
+}
+
+} // namespace rf
+
+namespace rf {
+
+// Linear light near a point: average lightmap of the closest lit world face below it (props use this as ambient).
+Vec3 Game::sampleLight(Vec3 p) const {
+    Trace t = col_.line(p + Vec3{0, 0, 8}, p - Vec3{0, 0, 512}, MASK_PLAYERSOLID);
+    Vec3 hit = t.fraction < 1 ? t.end : p;
+    Vec3 n = t.fraction < 1 ? t.normal : Vec3{0, 0, 1};
+    float best = 1e30f; int bestFace = -1;
+    for (int fi = 0; fi < (int)bsp_.faces.size(); fi++) {
+        const BspFace& f = bsp_.faces[fi];
+        if (f.plane >= bsp_.planes.size() || f.lightofs < 0) continue;
+        Vec3 fn = bsp_.planes[f.plane].n; float fd = bsp_.planes[f.plane].d;
+        if (f.side) { fn = -fn; fd = -fd; }
+        if (dot(fn, n) < 0.7f) continue;
+        float d = std::fabs(dot(fn, hit) - fd);
+        if (d > 4.f) continue;
+        // distance from hit to face centroid
+        Vec3 c{}; int k = 0;
+        for (int i = 0; i < f.numEdges; i++) {
+            int e = bsp_.surfedges[f.firstEdge + i]; int ei = std::abs(e);
+            c += bsp_.verts[e >= 0 ? bsp_.edges[ei][0] : bsp_.edges[ei][1]]; k++;
+        }
+        if (!k) continue;
+        c = c / (float)k;
+        float dd = length(c - hit);
+        if (dd < best) { best = dd; bestFace = fi; }
+    }
+    Vec3 l = bestFace >= 0 ? world_.faceLight(bestFace) : Vec3{0.5f, 0.5f, 0.5f};
+    // light hitting a floor is roughly what lights the prop; keep a floor so props never go black
+    return vmax(l * 1.2f, Vec3{0.04f, 0.04f, 0.04f});
+}
+
+void Game::addDebugProp(const std::string& model, Vec3 o, Vec3 a) {
+    GpuModel* g = models_.get(vfs_, ms_, model);
+    if (!g->ok) return;
+    ModelInstance mi; mi.model = g; mi.xform = sourceTransform(o, a); mi.ambient = sampleLight(o + Vec3{0, 0, 4});
+    mi.center = o; mi.radius = length(g->maxs - g->mins);
+    staticProps_.push_back(mi);
+}
+
+void Game::buildStaticProps() {
+    staticProps_.clear();
+    const auto& sp = extra_.staticProps;
+    int ok = 0;
+    for (const StaticProp& p : sp.props) {
+        if (p.model < 0 || p.model >= (int)sp.models.size()) continue;
+        GpuModel* g = models_.get(vfs_, ms_, sp.models[p.model]);
+        if (!g->ok) continue;
+        ModelInstance mi;
+        mi.model = g;
+        mi.xform = sourceTransform(p.origin, p.angles, p.scale > 0 ? p.scale : 1.f);
+        mi.skin = p.skin;
+        Vec3 lo = (length(p.lightingOrigin) > 0.01f) ? p.lightingOrigin : p.origin + Vec3{0, 0, 4};
+        mi.ambient = sampleLight(lo);
+        mi.tint = {p.color[0] / 255.f, p.color[1] / 255.f, p.color[2] / 255.f};
+        Vec4 c = mi.xform * Vec4{(g->mins.x + g->maxs.x) * 0.5f, (g->mins.y + g->maxs.y) * 0.5f, (g->mins.z + g->maxs.z) * 0.5f, 1};
+        mi.center = {c.x, c.y, c.z};
+        mi.radius = length(g->maxs - g->mins) * 0.5f * (p.scale > 0 ? p.scale : 1.f);
+        staticProps_.push_back(mi);
+        ok++;
+    }
+    RF_LOG("static props: %d / %zu drawn (%zu models)", ok, sp.props.size(), sp.models.size());
 }
 
 } // namespace rf

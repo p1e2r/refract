@@ -3,6 +3,9 @@
 #include "formats/bsp.h"
 #include "render/materials.h"
 #include "render/world.h"
+#include "render/models.h"
+#include "render/overlays.h"
+#include "formats/bsp_extra.h"
 #include "game/collision.h"
 #include <string>
 
@@ -58,6 +61,7 @@ public:
     Vec3 hullMins() const { return {-16, -16, 0}; }
     Vec3 hullMaxs() const { return {16, 16, ducked ? 36.f : 72.f}; }
     bool firePortal(int which, Vec3 start, Vec3 dir);
+    void addDebugProp(const std::string& model, Vec3 origin, Vec3 angles);   // testing aid
     const Bsp& bsp() const { return bsp_; }
     const WorldRenderer& world() const { return world_; }
 
@@ -81,6 +85,12 @@ private:
     MaterialSystem& ms_;
     Bsp bsp_;
     WorldRenderer world_;
+    ModelRenderer models_;
+    OverlayRenderer overlays_;
+    BspExtra extra_;
+    std::vector<ModelInstance> staticProps_;
+    void buildStaticProps();
+    Vec3 sampleLight(Vec3 p) const;   // linear light below/around a point (from world faces)
     Collision col_;
     Mat4 proj_;
     unsigned portalProg_ = 0, portalVao_ = 0, portalVbo_ = 0, fsProg_ = 0, fsVao_ = 0;
