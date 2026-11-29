@@ -49,6 +49,7 @@ struct App {
     bool headlessExit = false;
     MainMenu menu;
     bool menuReady = false, menuBgLoaded = false;
+    std::string pendingMap; int loadingFrames = 0;   // UI-initiated loads show a loading frame first
 };
 App A;
 
@@ -83,6 +84,18 @@ bool startMap(const std::string& name) {
     if (A.menuReady) A.menu.onMapStarted(name);
     A.menuBgLoaded = false;
     return true;
+}
+
+// Queue a map load from the UI: one frame shows the loading screen, the next frame loads.
+void requestMap(const std::string& name) { A.pendingMap = name; A.loadingFrames = 2; }
+
+void loadingUI() {
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    dl->AddRectFilled(vp->Pos, {vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y}, IM_COL32(8, 9, 11, 255));
+    std::string t = "Loading " + A.pendingMap + "...";
+    ImVec2 ts = ImGui::CalcTextSize(t.c_str());
+    dl->AddText({vp->Pos.x + vp->Size.x - ts.x - 40, vp->Pos.y + vp->Size.y - ts.y - 40}, IM_COL32(220, 220, 220, 255), t.c_str());
 }
 
 // Show the main menu over a live background map that matches the player's campaign phase.
@@ -194,13 +207,13 @@ void launcherUI() {
         if (!flt.empty() && A.maps[i].find(flt) == std::string::npos) continue;
         if (ImGui::Selectable(A.maps[i].c_str(), A.selected == i, ImGuiSelectableFlags_AllowDoubleClick)) {
             A.selected = i;
-            if (ImGui::IsMouseDoubleClicked(0)) startMap(A.maps[i]);
+            if (ImGui::IsMouseDoubleClicked(0)) requestMap(A.maps[i]);
         }
     }
     if (A.maps.empty()) ImGui::TextDisabled("Maps appear here after importing your game files.");
     ImGui::EndChild();
     ImGui::BeginDisabled(A.selected < 0 || A.selected >= (int)A.maps.size());
-    if (ImGui::Button("PLAY", {-1, 38})) startMap(A.maps[A.selected]);
+    if (ImGui::Button("PLAY", {-1, 38})) requestMap(A.maps[A.selected]);
     ImGui::EndDisabled();
     ImGui::EndChild();
     ImGui::End();
@@ -212,7 +225,7 @@ void pauseUI() {
     ImGui::SetNextWindowSize({460, 0});
     ImGui::Begin("Paused", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
     if (ImGui::Button("Resume", {-1, 0})) { A.screen = Screen::Playing; SDL_SetWindowRelativeMouseMode(A.win, true); }
-    if (ImGui::Button("Restart map", {-1, 0})) startMap(A.game->mapName);
+    if (ImGui::Button("Restart map", {-1, 0})) requestMap(A.game->mapName);
     if (ImGui::Button("Quit to main menu", {-1, 0})) enterMenu();
     ImGui::SeparatorText("Settings");
     settingsUI();
@@ -453,16 +466,21 @@ int main(int argc, char** argv) {
         else if (A.screen == Screen::Menu) {
             A.menu.draw(frame, settingsUI);
             switch (A.menu.action) {
-                case MainMenu::Action::PlayMap: startMap(A.menu.mapToPlay); break;
+                case MainMenu::Action::PlayMap: requestMap(A.menu.mapToPlay); break;
                 case MainMenu::Action::OpenGameFiles: A.game->unload(); A.menuBgLoaded = false; A.screen = Screen::Launcher; break;
                 case MainMenu::Action::Quit: A.running = false; break;
                 default: break;
             }
         }
         else { hudUI(); if (A.screen == Screen::Paused) pauseUI(); }
+        if (!A.pendingMap.empty()) loadingUI();
         ImGui::Render();
         A.dev->imguiRender(ImGui::GetDrawData());
         A.dev->endFrame();
+        if (!A.pendingMap.empty() && --A.loadingFrames <= 0) {
+            std::string m = A.pendingMap; A.pendingMap.clear();
+            if (!startMap(m) && A.screen != Screen::Launcher) enterMenu();
+        }
     }
     if (A.importThread.joinable()) { A.import.cancel = true; A.importThread.join(); }
     A.dev->waitIdle();
