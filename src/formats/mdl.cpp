@@ -42,13 +42,14 @@ bool fail(std::string& err, const std::string& m) { err = m; return false; }
 
 // Parse the VTX with a given strip-group/strip stride. Commits to `out` only on full success.
 bool parseVtx(const Rd& r, int sgStride, int stripStride, const std::vector<ModelRef>& parts,
-              size_t vertexCount, std::vector<std::vector<uint32_t>>& out, std::string& err) {
+              size_t vertexCount, std::vector<std::vector<uint32_t>>& out,
+              std::vector<std::vector<uint32_t>>& vtxOut, std::string& err) {
     bool ok = true;
     int32_t numBodyParts = r.i32(28, ok), bpOff = r.i32(32, ok);
     if (!ok) return fail(err, "vtx: truncated header");
     if (size_t(numBodyParts) != parts.size() || numBodyParts < 0) return fail(err, "vtx: body part count mismatch");
     if (!r.range(bpOff, numBodyParts, 8)) return fail(err, "vtx: bad body part table");
-    std::vector<std::vector<uint32_t>> result;
+    std::vector<std::vector<uint32_t>> result, vtxResult;
     for (int bi = 0; bi < numBodyParts; bi++) {
         if (!parts[bi].present) continue;
         int64_t bp = int64_t(bpOff) + int64_t(bi) * 8;
@@ -66,7 +67,7 @@ bool parseVtx(const Rd& r, int sgStride, int stripStride, const std::vector<Mode
             int32_t numSg = r.i32(me, ok), sgOff = r.i32(me + 4, ok);
             if (!ok || numSg < 0 || !r.range(me + sgOff, numSg, sgStride)) return fail(err, "vtx: bad strip group table");
             const MeshRef& mr = parts[bi].meshes[mi];
-            std::vector<uint32_t> idxOut;
+            std::vector<uint32_t> idxOut, vtxMap;
             for (int si = 0; si < numSg; si++) {
                 int64_t sg = me + sgOff + int64_t(si) * sgStride;
                 int32_t nv = r.i32(sg, ok), vo = r.i32(sg + 4, ok), ni = r.i32(sg + 8, ok), io = r.i32(sg + 12, ok),
@@ -83,6 +84,7 @@ bool parseVtx(const Rd& r, int sgStride, int stripStride, const std::vector<Mode
                     if (fin < 0 || size_t(fin) >= vertexCount) return fail(err, "vtx: vertex id beyond vvd vertex count");
                     gv[size_t(v)] = uint32_t(fin);
                 }
+                vtxMap.insert(vtxMap.end(), gv.begin(), gv.end());
                 for (int t = 0; t < ns; t++) {
                     int64_t st = sg + so + int64_t(t) * stripStride;
                     int32_t sni = r.i32(st, ok), sio = r.i32(st + 4, ok);
@@ -112,9 +114,11 @@ bool parseVtx(const Rd& r, int sgStride, int stripStride, const std::vector<Mode
                 }
             }
             result.push_back(std::move(idxOut));
+            vtxResult.push_back(std::move(vtxMap));
         }
     }
     out = std::move(result);
+    vtxOut = std::move(vtxResult);
     return true;
 }
 
@@ -146,6 +150,7 @@ bool loadMdl(Vfs& vfs, const std::string& pathIn, MdlModel& out, std::string& er
     int32_t version = m.i32(4, ok), checksum = m.i32(8, ok);
     if (version < 44 || version > 49) return fail(err, "mdl: unsupported version " + std::to_string(version));
     out.version = version;
+    out.checksum = uint32_t(checksum);
     {
         char nm[65] = {0};
         std::memcpy(nm, m.d + 12, 64);
@@ -332,12 +337,12 @@ bool loadMdl(Vfs& vfs, const std::string& pathIn, MdlModel& out, std::string& er
     struct Combo { int sg, st; };
     std::vector<Combo> combos = version >= 49 ? std::vector<Combo>{{33, 35}, {25, 27}, {33, 27}, {25, 35}}
                                               : std::vector<Combo>{{25, 27}, {33, 35}, {25, 35}, {33, 27}};
-    std::vector<std::vector<uint32_t>> meshIdxs;
+    std::vector<std::vector<uint32_t>> meshIdxs, meshVtx;
     std::string firstErr;
     bool parsed = false;
     for (auto& c : combos) {
         std::string e;
-        if (parseVtx(vt, c.sg, c.st, parts, out.vertices.size(), meshIdxs, e)) { parsed = true; break; }
+        if (parseVtx(vt, c.sg, c.st, parts, out.vertices.size(), meshIdxs, meshVtx, e)) { parsed = true; break; }
         if (firstErr.empty()) firstErr = e;
     }
     if (!parsed) return fail(err, firstErr.empty() ? "vtx: parse failed" : firstErr);
@@ -347,6 +352,7 @@ bool loadMdl(Vfs& vfs, const std::string& pathIn, MdlModel& out, std::string& er
         MdlMesh mm;
         mm.material = meshMat[i];
         mm.indices = std::move(meshIdxs[i]);
+        mm.vtxToVertex = std::move(meshVtx[i]);
         out.meshes.push_back(std::move(mm));
     }
     err.clear();

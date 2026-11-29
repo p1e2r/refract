@@ -21,6 +21,8 @@ struct MdlVertex {
 struct MdlMesh {
     int material = 0;             // index into MdlModel::materials (skin family 0 already applied by the reader)
     std::vector<uint32_t> indices; // into MdlModel::vertices, triangle list
+    std::vector<uint32_t> vtxToVertex; // LOD 0: per strip group in order, each VTX vertex's model-vertex index
+                                       // (same index space as `indices`); this is the order .vhv colors use
 };
 
 struct MdlBone {
@@ -35,6 +37,7 @@ struct MdlModel {
     std::string name;
     int version = 0;
     uint32_t flags = 0;
+    uint32_t checksum = 0;                    // .mdl header checksum (matches .vhv)
     Vec3 hullMin, hullMax, viewMin, viewMax;
     std::vector<MdlVertex> vertices;          // LOD 0, already in model space for the bind pose
     std::vector<MdlMesh> meshes;
