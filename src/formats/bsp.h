@@ -68,6 +68,9 @@ struct Bsp {
     bool hdr = false;
     std::vector<BspEntity> entities;
     Bytes pakfile;                        // zip
+    // Owning brush model per brush (0 = world, k = "*k" brush entity), derived from nodes/leafs/leafbrushes.
+    // Falls back to model-bounds containment when the BSP has no node tree. Same size as `brushes`.
+    std::vector<int> brushModel;
 
     const std::string& texName(int texinfoIdx) const;  // material name for a texinfo (empty if none)
 };

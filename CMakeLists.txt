@@ -89,6 +89,36 @@ target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/
 target_compile_definitions(imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
 target_link_libraries(imgui PUBLIC SDL3::SDL3-static volk)
 
+# ---- Jolt Physics (MIT) ----
+# Portable defaults: no AVX2/AVX512 etc. so release binaries run on any x86-64 with SSE4.2; ignored on arm64.
+set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
+set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
+set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
+set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
+set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
+set(CPP_EXCEPTIONS_ENABLED ON CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(ENABLE_OBJECT_STREAM OFF CACHE BOOL "" FORCE)
+set(USE_AVX OFF CACHE BOOL "" FORCE)
+set(USE_AVX2 OFF CACHE BOOL "" FORCE)
+set(USE_AVX512 OFF CACHE BOOL "" FORCE)
+set(USE_LZCNT OFF CACHE BOOL "" FORCE)
+set(USE_TZCNT OFF CACHE BOOL "" FORCE)
+set(USE_F16C OFF CACHE BOOL "" FORCE)
+set(USE_FMADD OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(JoltPhysics
+  GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+  GIT_TAG v5.4.0
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR Build)
+FetchContent_MakeAvailable(JoltPhysics)
+
 # ---- Refract ----
 file(GLOB_RECURSE REFRACT_SRC CONFIGURE_DEPENDS src/*.cpp)
 # Shaders: GLSL 450 sources compiled to SPIR-V at build time and embedded (plus GLSL text for the GL fallback)
@@ -105,7 +135,8 @@ add_custom_command(OUTPUT ${RF_SHADER_GEN}
 add_executable(refract ${REFRACT_SRC} ${RF_SHADER_GEN})
 target_include_directories(refract PRIVATE src)
 target_link_libraries(refract PRIVATE volk vma)
-target_link_libraries(refract PRIVATE SDL3::SDL3-static imgui miniz)
+# Jolt's PUBLIC compile definitions (JPH_*) propagate to refract through this link.
+target_link_libraries(refract PRIVATE SDL3::SDL3-static imgui miniz Jolt)
 if(APPLE)
   target_link_libraries(refract PRIVATE "-framework OpenGL")
   set_target_properties(refract PROPERTIES MACOSX_BUNDLE OFF)

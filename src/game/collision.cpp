@@ -103,12 +103,29 @@ Trace Collision::trace(Vec3 s, Vec3 e, Vec3 mins, Vec3 maxs, uint32_t mask, cons
             if (stamp[bi] == cur) continue;
             stamp[bi] = cur;
             if (!(bsp->brushes[bi].contents & mask)) continue;
+            if (worldOnly && bi < (int)bsp->brushModel.size() && bsp->brushModel[bi] != 0) continue;
             const auto& bx = boxes[bi];
             if (bx.mins.x > bmx.x || bx.maxs.x < bmn.x || bx.mins.y > bmx.y || bx.maxs.y < bmn.y || bx.mins.z > bmx.z || bx.maxs.z < bmn.z) continue;
             if (skip && skip(bi, s, e)) continue;
             clipBrush(bi, s, e, mins, maxs, tr);
             if (tr.allSolid) { tr.end = s; return tr; }
         }
+    }
+    tr.end = s + (e - s) * tr.fraction;
+    return tr;
+}
+
+Trace Collision::traceBrushes(const std::vector<int>& list, Vec3 s, Vec3 e, Vec3 mins, Vec3 maxs, uint32_t mask) const {
+    Trace tr; tr.end = e;
+    if (!bsp) return tr;
+    Vec3 bmn = vmin(s, e) + mins - Vec3{1, 1, 1}, bmx = vmax(s, e) + maxs + Vec3{1, 1, 1};
+    for (int bi : list) {
+        if (bi < 0 || bi >= (int)boxes.size()) continue;
+        if (mask && !(bsp->brushes[bi].contents & mask)) continue;
+        const auto& bx = boxes[bi];
+        if (bx.mins.x > bmx.x || bx.maxs.x < bmn.x || bx.mins.y > bmx.y || bx.maxs.y < bmn.y || bx.mins.z > bmx.z || bx.maxs.z < bmn.z) continue;
+        clipBrush(bi, s, e, mins, maxs, tr);
+        if (tr.allSolid) { tr.end = s; return tr; }
     }
     tr.end = s + (e - s) * tr.fraction;
     return tr;
