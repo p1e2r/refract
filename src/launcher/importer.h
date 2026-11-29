@@ -2,6 +2,7 @@
 // Imports the user's own game install from a .zip (or an already-extracted folder)
 // into Refract's data directory. Nothing from the game is bundled with Refract.
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <thread>
 #include <mutex>
@@ -31,13 +32,21 @@ std::string defaultDataDir();
 bool isValidGameRoot(const std::string& root);
 
 // Start importing on a background thread. `source` may be:
-//  - a .zip file (zip64 supported, Windows or macOS zips; "__MACOSX/" and "._*" entries skipped).
+//  - a .zip file (zip64 supported; Windows, Linux or macOS installs; also the non-standard >4 GB
+//    zips written by Finder/Archive Utility: no zip64 records, wrapped 32-bit offsets, data
+//    descriptors - these are read with a sequential streaming reader instead of the central directory).
 //    The install root inside the zip is found by locating "<prefix>portal2/gameinfo.txt" or
-//    "<prefix>portal2/pak01_dir.vpk" at any depth (case-insensitive); <prefix> is stripped.
-//    Only entries under these top-level game dirs are extracted:
+//    "<prefix>portal2/pak01_dir.vpk" at any depth (case-insensitive, Unicode NFC/NFD tolerant,
+//    '\\' or '/' separators); <prefix> is stripped. Only entries under these top-level game dirs are
+//    extracted (top dir names are normalised to lower case):
 //      portal2, portal2_dlc1, portal2_dlc2, portal2_dlc3, update, platform
-//    and never executables/libraries (.exe .dll .dylib .so .app contents, bin/).
-//  - a directory: validated with isValidGameRoot, then recorded as-is (no copy).
+//    and never executables/libraries (.exe .dll .dylib .so), .app/.framework bundles, bin/, osx32/,
+//    osx64/, linux32/, linux64/, nor macOS junk (__MACOSX/, "._*", .DS_Store, "Icon\r").
+//    Every extracted file's CRC-32 is verified; any failure aborts and removes the partial import.
+//    Test hooks: env REFRACT_ZIP_OFFSET_WRAP=<N[K|M|G]> (treat central-directory offsets mod N),
+//    REFRACT_IMPORT_SLOW_US=<us> (sleep per written chunk).
+//  - a directory: validated with isValidGameRoot, then recorded as-is (no copy). Accepts the install
+//    root, its parent (or steamapps/common), the portal2 folder, or the folder holding/inside portal2.app.
 // On success writes the root path to <prefPath>/gameroot.txt.
 void startImport(const std::string& source, ImportProgress& progress, std::thread& worker);
 
