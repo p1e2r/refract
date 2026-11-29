@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "game/game.h"
+#include "scenes/scene_entities.h"
 #include "render/rhi.h"
 #include "core/log.h"
 #include "audio/entity_sounds.h"
@@ -22,6 +23,7 @@ void Settings::load(const std::string& path) {
         else if (k == "portal_depth") portalDepth = (int)v; else if (k == "fullscreen") fullscreen = v != 0;
         else if (k == "vsync") vsync = v != 0; else if (k == "max_tex") maxTexDim = (int)v;
         else if (k == "exposure") exposure = v;
+        else if (k == "subtitles") subtitles = (int)v;
         else if (k == "vol_master") masterVolume = std::clamp(v, 0.f, 1.f);
         else if (k == "vol_music") musicVolume = std::clamp(v, 0.f, 1.f);
         else if (k == "vol_voice") voiceVolume = std::clamp(v, 0.f, 1.f);
@@ -31,7 +33,7 @@ void Settings::load(const std::string& path) {
 void Settings::save(const std::string& path) const {
     std::ofstream f(path);
     f << "fov " << fov << "\nsensitivity " << sensitivity << "\nportal_depth " << portalDepth << "\nfullscreen " << fullscreen
-      << "\nvsync " << vsync << "\nmax_tex " << maxTexDim << "\nexposure " << exposure
+      << "\nvsync " << vsync << "\nmax_tex " << maxTexDim << "\nsubtitles " << subtitles << "\nexposure " << exposure
       << "\nvol_master " << masterVolume << "\nvol_music " << musicVolume << "\nvol_voice " << voiceVolume
       << "\nvol_effects " << effectsVolume << "\n";
 }
@@ -108,6 +110,7 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     stage("collision");
     sim_.load(bsp_, &extra_, *this);
     if (audio_) { audio_->onMapLoaded(name); registerEntitySounds(sim_, *audio_, *this); }   // ambient_generic, soundscapes, default sounds
+    registerSceneEntities(sim_, *this);   // choreographed scenes + closed captions
     stage("entities+physics");
     {
         models_.clear();
@@ -374,6 +377,7 @@ void Game::tick(const Input& in, float dt) {
     if (in.use && !lastUse_ && !sim_.use(eye(), f)) entitySoundsUseDenied(*this);
     lastUse_ = in.use;
     sim_.tick(dt);
+    tickScenes(dt);
     if (!sim_.pendingLevelChange.empty() && pendingLevel.empty()) {
         pendingLevel = sim_.pendingLevelChange; sim_.pendingLevelChange.clear();
         pendingLandmark.clear(); landmarkOffset = {};

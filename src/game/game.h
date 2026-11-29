@@ -26,6 +26,7 @@ struct Settings {
     bool vsync = true;
     int maxTexDim = 1024;
     float exposure = 1.0f;
+    int subtitles = 0;             // closed captions: 0 off, 1 dialog only, 2 all captions (incl. <sfx>)
     bool bloom = true;
     float masterVolume = 1.f, musicVolume = 1.f, voiceVolume = 1.f, effectsVolume = 1.f;   // 0..1
     void applyAudio(Audio* a) const;   // push the volume settings to the audio system

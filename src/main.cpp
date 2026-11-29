@@ -15,6 +15,7 @@
 #include "launcher/export_pack.h"
 #include "launcher/menu.h"
 #include "launcher/validate.h"
+#include "scenes/scene_entities.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include <algorithm>
@@ -166,6 +167,7 @@ void settingsUI() {
     bool wch = ImGui::Checkbox("Fullscreen", &A.settings.fullscreen);
     ImGui::SameLine(); wch |= ImGui::Checkbox("VSync", &A.settings.vsync);
     if (wch) { applyWindowSettings(); ch = true; }
+    { const char* sub[] = {"Off", "Dialog only", "All captions"}; ch |= ImGui::Combo("Subtitles", &A.settings.subtitles, sub, 3); }
     {   // audio volumes (applied live)
         bool ach = ImGui::SliderFloat("Master volume", &A.settings.masterVolume, 0, 1, "%.2f");
         ach |= ImGui::SliderFloat("Music volume", &A.settings.musicVolume, 0, 1, "%.2f");
@@ -356,6 +358,7 @@ void consoleUI() {
 }
 
 void hudUI() {
+    drawCaptions(A.settings.subtitles);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImVec2 c{vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f};
@@ -407,6 +410,9 @@ void runScript(Input& in) {
         if (cmd == "con") { std::string rest; std::getline(ss, rest); consoleExec(rest.substr(rest.find_first_not_of(' ') == std::string::npos ? 0 : rest.find_first_not_of(' '))); continue; }
         if (cmd == "save") { std::string n; ss >> n; quickSave(n); continue; }
         if (cmd == "load") { std::string n; ss >> n; if (!loadSave(n)) RF_LOG("script: load %s failed", n.c_str()); return; }
+        if (cmd == "scene") { std::string f; ss >> f; playScene(f); continue; }          // play a scenes/*.vcd
+        if (cmd == "subtitles") { ss >> A.settings.subtitles; continue; }              // 0 off, 1 dialog, 2 all
+        if (cmd == "caption") { std::string t; float d = 3; ss >> t >> d; showCaption(t, d); continue; }
         if (cmd == "quit") { A.running = false; return; }
     }
 }
