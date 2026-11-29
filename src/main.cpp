@@ -166,6 +166,13 @@ void settingsUI() {
     bool wch = ImGui::Checkbox("Fullscreen", &A.settings.fullscreen);
     ImGui::SameLine(); wch |= ImGui::Checkbox("VSync", &A.settings.vsync);
     if (wch) { applyWindowSettings(); ch = true; }
+    {   // audio volumes (applied live)
+        bool ach = ImGui::SliderFloat("Master volume", &A.settings.masterVolume, 0, 1, "%.2f");
+        ach |= ImGui::SliderFloat("Music volume", &A.settings.musicVolume, 0, 1, "%.2f");
+        ach |= ImGui::SliderFloat("Voice volume", &A.settings.voiceVolume, 0, 1, "%.2f");
+        ach |= ImGui::SliderFloat("Effects volume", &A.settings.effectsVolume, 0, 1, "%.2f");
+        if (ach) { if (A.game) A.settings.applyAudio(A.game->audio()); ch = true; }
+    }
     if (ch) A.settings.save(A.prefDir + "settings.txt");
 }
 
@@ -617,6 +624,7 @@ int main(int argc, char** argv) {
             if (!A.script.empty()) runScript(in);
         } else if (!A.script.empty()) { Input in; runScript(in); }
 
+        if (Audio* au = A.game->audio()) { au->setPaused(A.screen == Screen::Paused); au->update(frame); }   // pause menu pauses sound
         int w, h; SDL_GetWindowSizeInPixels(A.win, &w, &h);
         if (w <= 0 || h <= 0 || !A.dev->beginFrame(w, h)) { SDL_Delay(10); continue; }
         if (A.screen == Screen::Launcher || (A.screen == Screen::Menu && !A.menuBgLoaded)) { static const float bg[4] = {0.05f, 0.06f, 0.07f, 1}; A.dev->beginPass(nullptr, bg, false); }

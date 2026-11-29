@@ -63,6 +63,10 @@ macOS app layout: `Refract.app/Contents/Frameworks/libMoltenVK.dylib` (+ optiona
 - `--size <w> <h>` — initial window size
 - `--script <file>` — run a scripted test (`map`, `pos`, `ang`, `wait`, `fwd`, `shoot blue|orange`, `shot file.png`, `print`, `quit`)
 
+## Sound
+
+Refract plays the sounds from your own install: WAV (PCM, Microsoft/IMA ADPCM, loop points) and MP3, soundscripts (`scripts/game_sounds_manifest.txt`), soundscapes, `ambient_generic` and 3D positional sound. Volumes (master / music / voice / effects) are in Settings. Gameplay events (buttons, doors, cubes, portals, portal gun, landing) are mapped to soundscript names in one table (`src/audio/default_sounds.cpp`); to change one without rebuilding, put lines like `floor_button_down Some.SoundName,Other.Name` in `default_sounds.txt` in the data folder. `REFRACT_NO_AUDIO=1` disables the output device, `REFRACT_AUDIO_LOG=1` logs every sound that starts.
+
 ## Checking your game files
 
 `refract --check` (or **Check game files** in the launcher) loads every map and everything it references through all of Refract's parsers without rendering, and writes a summary of anything that failed to `refract.log` in the data folder (**Open data folder** in the launcher). If you hit problems, that log is the most useful thing to send. `refract --check sp_a1_intro1,sp_a2_laser_intro` checks just those maps.

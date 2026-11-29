@@ -119,6 +119,15 @@ FetchContent_Declare(JoltPhysics
   SOURCE_SUBDIR Build)
 FetchContent_MakeAvailable(JoltPhysics)
 
+# ---- dr_libs (dr_mp3 for MP3 decoding; public domain / MIT-0, header-only) ----
+FetchContent_Declare(dr_libs
+  GIT_REPOSITORY https://github.com/mackron/dr_libs.git
+  GIT_TAG dfbebc36e7a17a0f9511798c1bd77d96f0e74413
+  SOURCE_SUBDIR none)
+FetchContent_MakeAvailable(dr_libs)
+add_library(rf_dr_libs INTERFACE)
+target_include_directories(rf_dr_libs SYSTEM INTERFACE ${dr_libs_SOURCE_DIR})
+
 # ---- Refract ----
 file(GLOB_RECURSE REFRACT_SRC CONFIGURE_DEPENDS src/*.cpp)
 # Shaders: GLSL 450 sources compiled to SPIR-V at build time and embedded (plus GLSL text for the GL fallback)
@@ -137,6 +146,7 @@ target_include_directories(refract PRIVATE src)
 target_link_libraries(refract PRIVATE volk vma)
 # Jolt's PUBLIC compile definitions (JPH_*) propagate to refract through this link.
 target_link_libraries(refract PRIVATE SDL3::SDL3-static imgui miniz Jolt)
+target_link_libraries(refract PRIVATE rf_dr_libs)
 if(APPLE)
   target_link_libraries(refract PRIVATE "-framework OpenGL")
   # Refract.app: high-DPI bundle; Vulkan via MoltenVK bundled in Contents/Frameworks (loaded at runtime, see
@@ -214,4 +224,11 @@ if(REFRACT_TESTS)
   target_include_directories(test_vtf PRIVATE src)
   add_test(NAME formats_vfs COMMAND test_formats_vfs)
   add_test(NAME vtf COMMAND test_vtf)
+  # audio: decoders, soundscripts/soundscapes, offline mixer (no audio device needed)
+  add_executable(test_audio tests/test_audio.cpp src/audio/decode.cpp src/audio/mixer.cpp src/audio/soundscripts.cpp
+    src/audio/audio.cpp src/audio/default_sounds.cpp src/core/vfs.cpp src/core/lzma.cpp src/formats/keyvalues.cpp)
+  target_include_directories(test_audio PRIVATE src)
+  target_link_libraries(test_audio PRIVATE miniz rf_dr_libs SDL3::SDL3-static)
+  add_test(NAME audio COMMAND test_audio)
+  set_tests_properties(audio PROPERTIES ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
 endif()

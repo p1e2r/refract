@@ -12,6 +12,8 @@
 #include "formats/bsp_tree.h"
 #include "game/collision.h"
 #include "game/sim.h"
+#include "audio/audio.h"
+#include <memory>
 #include <string>
 
 namespace rf {
@@ -25,6 +27,8 @@ struct Settings {
     int maxTexDim = 1024;
     float exposure = 1.0f;
     bool bloom = true;
+    float masterVolume = 1.f, musicVolume = 1.f, voiceVolume = 1.f, effectsVolume = 1.f;   // 0..1
+    void applyAudio(Audio* a) const;   // push the volume settings to the audio system
     void load(const std::string& path);
     void save(const std::string& path) const;
 };
@@ -82,6 +86,8 @@ public:
     const Bsp& bsp() const { return bsp_; }
     const Collision& collision() const { return col_; }
     Sim& sim() { return sim_; }
+    Vfs& vfs() { return vfs_; }
+    Audio* audio() { return audio_.get(); }   // sound system (src/audio/audio.h); created in initRender
     const WorldRenderer& world() const { return world_; }
 
 private:
@@ -124,6 +130,7 @@ private:
     Vec3 sampleLight(Vec3 p) const;   // linear light below/around a point (from world faces)
     Collision col_;
     Sim sim_;
+    std::unique_ptr<Audio> audio_;
     bool lastUse_ = false;
     Mat4 proj_;
     rhi::Shader* portalProg_ = nullptr;

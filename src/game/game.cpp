@@ -5,6 +5,7 @@
 #include "game/game.h"
 #include "render/rhi.h"
 #include "core/log.h"
+#include "audio/entity_sounds.h"
 #include <cmath>
 #include <chrono>
 #include <fstream>
@@ -21,12 +22,26 @@ void Settings::load(const std::string& path) {
         else if (k == "portal_depth") portalDepth = (int)v; else if (k == "fullscreen") fullscreen = v != 0;
         else if (k == "vsync") vsync = v != 0; else if (k == "max_tex") maxTexDim = (int)v;
         else if (k == "exposure") exposure = v;
+        else if (k == "vol_master") masterVolume = std::clamp(v, 0.f, 1.f);
+        else if (k == "vol_music") musicVolume = std::clamp(v, 0.f, 1.f);
+        else if (k == "vol_voice") voiceVolume = std::clamp(v, 0.f, 1.f);
+        else if (k == "vol_effects") effectsVolume = std::clamp(v, 0.f, 1.f);
     }
 }
 void Settings::save(const std::string& path) const {
     std::ofstream f(path);
     f << "fov " << fov << "\nsensitivity " << sensitivity << "\nportal_depth " << portalDepth << "\nfullscreen " << fullscreen
-      << "\nvsync " << vsync << "\nmax_tex " << maxTexDim << "\nexposure " << exposure << "\n";
+      << "\nvsync " << vsync << "\nmax_tex " << maxTexDim << "\nexposure " << exposure
+      << "\nvol_master " << masterVolume << "\nvol_music " << musicVolume << "\nvol_voice " << voiceVolume
+      << "\nvol_effects " << effectsVolume << "\n";
+}
+void Settings::applyAudio(Audio* a) const {
+    if (!a) return;
+    a->setMasterVolume(masterVolume);
+    a->setChannelVolume(SoundChannel::Music, musicVolume);
+    a->setChannelVolume(SoundChannel::Voice, voiceVolume);
+    a->setChannelVolume(SoundChannel::Effects, effectsVolume);
+    a->setChannelVolume(SoundChannel::Ambient, effectsVolume);
 }
 
 // ---------------------------------------------------------------- constants (Source-like units: inches)
@@ -92,6 +107,7 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     col_.build(bsp_);
     stage("collision");
     sim_.load(bsp_, &extra_, *this);
+    if (audio_) { audio_->onMapLoaded(name); registerEntitySounds(sim_, *audio_, *this); }   // ambient_generic, soundscapes, default sounds
     stage("entities+physics");
     {
         models_.clear();
@@ -128,6 +144,7 @@ bool Game::loadMap(const std::string& name, std::string& err) {
 }
 
 void Game::unload() {
+    if (audio_) { audio_->stopAll(); clearEntitySounds(*this); }
     sim_.unload();
     world_.destroy();
     overlays_.destroy();
@@ -354,7 +371,7 @@ void Game::tick(const Input& in, float dt) {
     if (!noclip && pendingLevel.empty()) checkChangeLevels();
 
     Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
-    if (in.use && !lastUse_) sim_.use(eye(), f);
+    if (in.use && !lastUse_ && !sim_.use(eye(), f)) entitySoundsUseDenied(*this);
     lastUse_ = in.use;
     sim_.tick(dt);
     if (!sim_.pendingLevelChange.empty() && pendingLevel.empty()) {
@@ -368,8 +385,9 @@ void Game::tick(const Input& in, float dt) {
                 break;
             }
     }
-    if (in.fireBlue) firePortal(0, eye(), f);
-    if (in.fireOrange) firePortal(1, eye(), f);
+    if (in.fireBlue) entitySoundsPortalShot(*this, 0, firePortal(0, eye(), f));
+    if (in.fireOrange) entitySoundsPortalShot(*this, 1, firePortal(1, eye(), f));
+    updateEntitySounds(*this, dt);   // listener + entity/default sounds (no-op without audio)
     for (auto& p : portals) if (p.placed) p.open = std::min(1.f, p.open + dt * 4.f);
     if (messageTime > 0) messageTime -= dt;
 }
@@ -474,6 +492,7 @@ bool Game::firePortal(int which, Vec3 start, Vec3 dir) {
 using rhi::Compare; using rhi::StencilOp;
 
 void Game::initRender() {
+    if (!audio_) { audio_.reset(Audio::create(vfs_)); if (settings) settings->applyAudio(audio_.get()); }
     world_.initShaders();
     models_.init();
     overlays_.init();
