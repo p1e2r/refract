@@ -8,6 +8,7 @@
 #include "render/post.h"
 #include "render/sky.h"
 #include "render/lights.h"
+#include "render/beams.h"
 #include "render/particles.h"
 #include "render/beams.h"
 #include "formats/bsp_extra.h"
@@ -122,6 +123,7 @@ private:
     SkyRenderer sky_;
     ParticleManager particles_;
     void registerParticleEntities();   // info_particle_system (game.cpp)
+    BeamRenderer beams_;            // lasers, light bridges, funnels (sim_.elements())
     BeamRenderer beams_;            // lasers, light bridges, funnels (sim_.elements())
     std::vector<DynLight> dynLights_;
     float lastRenderTime_ = 0;

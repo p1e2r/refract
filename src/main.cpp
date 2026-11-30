@@ -12,6 +12,7 @@
 #include "render/materials.h"
 #include "game/game.h"
 #include "game/elements/elements.h"
+#include "game/elements/elements.h"
 #include "launcher/importer.h"
 #include "launcher/export_pack.h"
 #include "launcher/menu.h"
@@ -449,6 +450,7 @@ void runScript(Input& in) {
         if (cmd == "scene") { std::string f; ss >> f; playScene(f); continue; }          // play a scenes/*.vcd
         if (cmd == "subtitles") { ss >> A.settings.subtitles; continue; }              // 0 off, 1 dialog, 2 all
         if (cmd == "caption") { std::string t; float d = 3; ss >> t >> d; showCaption(t, d); continue; }
+        if (cmd == "elem") { std::string r; std::getline(ss, r); A.game->sim().elements().script(r); continue; }   // test elements
         if (cmd == "elem") { std::string r; std::getline(ss, r); A.game->sim().elements().script(r); continue; }   // test elements
         if (cmd == "vscript") { std::string code; std::getline(ss, code); consoleExec("script" + code); continue; }   // run Squirrel code
         if (cmd == "quit") { A.running = false; return; }
