@@ -1,0 +1,4 @@
+map rf_test_chamber
+netwait connected 8000
+netstatus
+quit

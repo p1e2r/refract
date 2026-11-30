@@ -21,7 +21,8 @@ struct MainMenu {
     bool continuing = false;   // the PlayMap action came from CONTINUE
 
     // UI state
-    bool showChapters = false, showSettings = false, confirmNewGame = false;
+    bool showChapters = false, showSettings = false, confirmNewGame = false, showCoop = false;
+    std::function<void()> coopPanel;   // co-op host/join widgets (set by the app); shown by the CO-OP item
     float fade = 0.f;   // fade-in when the menu (re)appears
 
     void init(Vfs& vfs, const std::string& prefDir);   // discover chapters, load progress, pick background

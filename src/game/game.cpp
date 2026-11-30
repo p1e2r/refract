@@ -155,6 +155,10 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     portals[0] = {}; portals[1] = {};
     portals[0].color = {0.25f, 0.6f, 1.f};
     portals[1].color = {1.f, 0.55f, 0.1f};
+    portals[2] = {}; portals[3] = {};   // co-op partner's pair: purple / green (distinct from blue / orange)
+    portals[2].color = {0.62f, 0.25f, 1.f};
+    portals[3].color = {0.15f, 0.95f, 0.65f};
+    netAvatar = NetAvatar{}; netPings.clear(); viewOffset = {};
     buildChangeLevels();
     pendingLevel.clear(); pendingLandmark.clear();
     if (!scripts_) scripts_ = std::make_shared<ScriptSystem>();
@@ -181,10 +185,12 @@ void Game::unload() {
 
 // ---------------------------------------------------------------- collision helpers
 bool Game::skipForPortal(int brush, Vec3 s, Vec3 e, Vec3 mins, Vec3 maxs) const {
-    if (!(portals[0].placed && portals[1].placed)) return false;
+    if (!((portals[0].placed && portals[1].placed) || (portals[2].placed && portals[3].placed))) return false;
     const BspBrush& br = bsp_.brushes[brush];
     Vec3 c = s + (mins + maxs) * 0.5f;
-    for (const Portal& p : portals) {
+    for (int pi = 0; pi < 4; pi++) {   // both players' pairs (co-op)
+        const Portal& p = portals[pi];
+        if (!(portals[pi & ~1].placed && portals[pi | 1].placed)) continue;
         float depth = dot(c - p.o, p.f);
         if (depth < -96.f || depth > 72.f) continue;
         float y = dot(c - p.o, p.l), z = dot(c - p.o, p.u);
@@ -351,10 +357,11 @@ void Game::move(const Input& in, float dt) {
 }
 
 void Game::checkTeleport(Vec3 prevCenter) {
-    if (!(portals[0].placed && portals[1].placed)) return;
+    if (!((portals[0].placed && portals[1].placed) || (portals[2].placed && portals[3].placed))) return;
     Vec3 c = origin + (hullMins() + hullMaxs()) * 0.5f;
-    for (int i = 0; i < 2; i++) {
-        const Portal& a = portals[i]; const Portal& b = portals[1 - i];
+    for (int i = 0; i < 4; i++) {   // either player's portals (co-op)
+        const Portal& a = portals[i]; const Portal& b = portals[i ^ 1];
+        if (!(a.placed && b.placed)) continue;
         float d0 = dot(prevCenter - a.o, a.f), d1 = dot(c - a.o, a.f);
         if (!(d0 >= 0 && d1 < 0)) continue;
         float t = d0 / (d0 - d1);
@@ -481,7 +488,6 @@ bool Game::surfacePortalable(const Trace& t) const {
 }
 
 bool Game::fitPortal(int which, Vec3& o, Vec3 f, Vec3 l, Vec3 u, const BspPlane& plane) {
-    const int other = 1 - which;
     for (int iter = 0; iter < 16; iter++) {
         Vec3 push{};
         bool ok = true;
@@ -496,8 +502,11 @@ bool Game::fitPortal(int which, Vec3& o, Vec3 f, Vec3 l, Vec3 u, const BspPlane&
             if (!good) { ok = false; push -= (l * s[0] + u * s[1]) * 6.f; }
         }
         // don't overlap the other portal on the same plane
-        if (portals[other].placed && dot(portals[other].f, f) > 0.99f && std::fabs(dot(portals[other].o - o, f)) < 2.f) {
-            Vec3 d = o - portals[other].o;
+        for (int k = 0; k < 4; k++) {   // every other placed portal (both players' pairs)
+            if (k == portalBase + which || !portals[k].placed) continue;
+            const Portal& po = portals[k];
+            if (!(dot(po.f, f) > 0.99f && std::fabs(dot(po.o - o, f)) < 2.f)) continue;
+            Vec3 d = o - po.o;
             float y = dot(d, l) / (2 * kPortalHW), z = dot(d, u) / (2 * kPortalHH);
             if (y * y + z * z < 1.f) { ok = false; Vec3 dd = normalize(l * y + u * z); if (length(dd) < 0.5f) dd = u; push += dd * 8.f; }
         }
@@ -524,7 +533,7 @@ bool Game::firePortal(int which, Vec3 start, Vec3 dir) {
     BspPlane pl{t.normal, t.planeDist, 0};
     if (!fitPortal(which, o, f, l, u, pl)) return fail("Portal doesn't fit there");
     if (sim_.blocksPortal(o, f)) return fail("Surface can't hold a portal");
-    Portal& p = portals[which];
+    Portal& p = portals[portalBase + which];
     p.placed = true; p.o = o; p.f = f; p.l = l; p.u = u; p.open = 0;
     return true;
 }
@@ -608,8 +617,8 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
         overlays_.draw(vp, clip, ex, rs_);
     }
 
-    bool both = portals[0].placed && portals[1].placed;
-    for (int i = 0; i < 2 && both; i++) {
+    for (int i = 0; i < 4; i++) {   // portals[0..1] = player 0's pair, [2..3] = the co-op partner's pair
+        if (!(portals[i & ~1].placed && portals[i | 1].placed)) continue;
         const Portal& p = portals[i];
         if (i == fromPortal) continue;                     // the exit portal is behind us
         if (dot(eyeP - p.o, p.f) <= 0.f) continue;          // back side
@@ -630,7 +639,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
         rs_.depthFunc = Compare::LEqual;
         rs_.colorWrite = true;
         // 3) contents
-        const Portal& o = portals[1 - i];
+        const Portal& o = portals[i ^ 1];
         if (level + 1 >= maxDepth) {
             fullscreen(p.color.x * 0.5f, p.color.y * 0.5f, p.color.z * 0.5f, 1, false);
         } else {
@@ -640,7 +649,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
             Vec4 nclip{o.f.x, o.f.y, o.f.z, dot(o.f, o.o) + 0.5f};
             // the far-depth fullscreen pass left color untouched; clear color inside to fog/sky
             fullscreen(0.05f, 0.06f, 0.07f, 1, true);
-            renderLevel(nvp, ne, nf, nl, nu, nclip, level + 1, 1 - i);
+            renderLevel(nvp, ne, nf, nl, nu, nclip, level + 1, i ^ 1);
             stencil(level + 1, StencilOp::Keep);
         }
         // 4) restore: write portal plane depth and go back to level
@@ -659,6 +668,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     models_.draw(staticProps_, vp, eyeP, clip, true, ms_, 1.f, rs_);
     models_.draw(simInstances_, vp, eyeP, clip, true, ms_, 1.f, rs_);
     beams_.draw(sim_.elements(), ms_, vfs_, vp, eyeP, clip, rs_);   // lasers, light bridges, funnels
+    drawNetOverlays(vp, eyeP, clip);   // co-op partner + pings (src/net/net_game.cpp)
     {   // turret laser sights + tracers (the laser beam look), gel blobs
         std::vector<BeamRenderer::Ribbon> rib;
         for (const TurretBeam& b : turrets_.beams()) rib.push_back({b.a, b.b, {b.color.x, b.color.y, b.color.z}, b.width * 2.2f, b.alpha});
@@ -669,9 +679,10 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     // rims + closed portals (only one placed)
     rs_.blend = rhi::Blend::Alpha; rs_.depthWrite = false;
     rs_.depthBias = true; rs_.biasSlope = -2; rs_.biasConst = -2;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 4; i++) {
         const Portal& p = portals[i];
         if (!p.placed || i == fromPortal) continue;
+        const bool both = portals[i & ~1].placed && portals[i | 1].placed;
         if (!both) drawPortalMesh(i, vp, clip, false, p.color.x * 0.6f, p.color.y * 0.6f, p.color.z * 0.6f, 0.85f, false);
         drawPortalMesh(i, vp, clip, false, p.color.x, p.color.y, p.color.z, 1, true);
     }
@@ -764,7 +775,7 @@ void Game::renderScene(int w, int h) {
     float vfov = 2.f * std::atan(std::tan(deg2rad(hfov) * 0.5f) * 0.75f);
     proj_ = Mat4::perspective(vfov, aspect, 3.f, 30000.f);
     Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
-    Vec3 e = eye();
+    Vec3 e = eye() + viewOffset;   // viewOffset: co-op prediction-error smoothing
     Mat4 vp = proj_ * Mat4::view(e, f, l, u);
     particles_.beginFrame();
     renderLevel(vp, e, f, l, u, Vec4{0, 0, 0, -1e9f}, 0, -1);

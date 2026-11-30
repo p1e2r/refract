@@ -1,0 +1,21 @@
+netwait connected 20000
+netsync ready
+ang 0 0
+hold w 120
+ang 0 90
+hold wd 100
+hold wj 100
+ang 0 180
+hold wa 150
+ang 0 270
+hold wj 100
+ang 0 0
+hold wd 120
+hold c 40
+wait 100
+netsync walked
+wait 400
+netprint
+netstat
+netsync done
+quit

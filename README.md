@@ -25,6 +25,7 @@ Import notes:
 | Left mouse | Blue portal |
 | Right mouse | Orange portal |
 | E | Use (M3) |
+| Q | Ping: puts a marker where you are looking, visible to your co-op partner |
 | Esc | Menu |
 | F1 | Toggle noclip |
 | F2 | Debug overlay |
@@ -61,6 +62,9 @@ macOS app layout: `Refract.app/Contents/Frameworks/libMoltenVK.dylib` (+ optiona
 - `--renderer vulkan|gl` — pick the renderer (default `vulkan`, with automatic OpenGL fallback); the `REFRACT_RENDERER` environment variable does the same
 - `--vk-validate` — enable the Khronos validation layer when installed (errors are logged and counted)
 - `--size <w> <h>` — initial window size
+- `--host [port]` / `--connect <addr[:port]>` — co-op: host on UDP `port` (default 27100) once a map is loaded, or join a host (see [Co-op](#co-op)); `--relay <host[:port]> --code <code>` meets through a relay instead
+- `--norender` — skip drawing (scripted/CI runs; the simulation, audio logic and networking run normally)
+- `--netsim <latency_ms>,<jitter_ms>,<loss_pct>` — simulate a bad network on everything this instance receives (per direction, so the round trip is twice the latency)
 - `--script <file>` — run a scripted test (`map`, `pos`, `ang`, `wait`, `fwd`, `shoot blue|orange`, `shot file.png`, `print`, `quit`)
 
 ## Sound
@@ -80,6 +84,29 @@ Map scripts run on an embedded Squirrel 3.2 VM, loaded from `scripts/vscripts/` 
 Maps with `paintinmap 1` in worldspawn (or `REFRACT_PAINT=1`) get paint maps: a paint atlas that parallels the lightmap atlas holds repulsion (blue), propulsion (orange) and conversion (white) gel; cleansing gel and water wash it off. `info_paint_sprayer` (`paint_type`, `blobs_per_second`, `min_speed`/`max_speed`, `blob_spread_radius`/`blob_spread_angle`, `maxblobcount`, inputs `Start`/`Stop`/`StartPaint`/`StopPaint`/`ChangePaintType`) emits blobs that fall, fly through linked portals, splat on walls, floors and cubes, and are cleansed by water volumes and fizzlers. Repulsion bounces the player off floors and walls (crouch to stay put), propulsion gives low friction and a high top speed, conversion makes any drawn surface (even `%noportal` ones) take a portal. Cubes get per-body friction and restitution from the gel they touch. The gel look is a glossy layer drawn over the painted faces (`src/render/paint.*`); the game's own noise texture is used when one of the names in `PaintLookTable` (`src/render/paint.cpp`) exists in your files. Tuning numbers: `PaintTuning` in `src/game/paint/paint.h`.
 
 `npc_portal_turret_floor` turrets (`src/game/turrets`) scan, deploy and shoot when the player is inside their forward cone with line of sight (bullets hurt through `Game::damagePlayer`, health is shared with the laser damage; at 0 the player respawns at the map start). A turret that is knocked over stops firing, fires `OnTipped`, then shuts down (`OnDeath`). Turrets can be carried (`OnPhysGunPickup`) and are dissolved by fizzlers. Test script commands: `gel stats|resetstats|splat <type> x y z nx ny nz [r]|query ...|sprayer <name> start|stop|turret <name> [tip]|vel x y z|hurt n|clear`. Test map: `tools/make_test_gels.py FIXTUREDIR` (`rf_test_gels`).
+
+## Co-op
+
+Two players, one chamber: one of you hosts, the other joins. **Refract talks to Refract only** (it has nothing to do with Steam or the real game's networking), and **both players need their own copy of the game files** - nothing is sent but game state, never assets.
+
+- **Host:** load a map, then open the menu's **CO-OP** panel and press Host (or console `host [port]`, or start with `--host 27100`). Forward UDP 27100 on your router, or use a relay (below).
+- **Join:** menu **CO-OP** panel, or console `connect <address[:port]>`, or `--connect 203.0.113.7:27100`. The client loads the same map from **its own** files. Before loading, both sides hash their own `maps/<name>.bsp`; if the files differ you get a clear message ("Map mismatch: your maps/... is not the host's file ... Both players need the same Portal 2 files") and the host keeps waiting.
+- `disconnect` leaves a session. `net_status` prints connection stats, `ping` (or **Q**) drops a marker, `net_predict 0|1` turns client prediction off or on (to see what lag looks like without it), `net_sim <latency_ms> <jitter_ms> <loss_pct>` simulates a bad link.
+- A small line in the corner of the HUD shows connection state and round-trip time.
+- Each player has their own portal pair (4 portals in the world). Defaults are blue/orange for the host and purple/green for the partner. If your game files define co-op portal colours they are not read automatically; put `slot r g b` lines (slot 0-3, components 0-1) in `coop_colors.txt` in the data folder to change them.
+- The partner is drawn with the co-op robot models from your own files (`models/player/ballbot`, `eggbot`) when they can be loaded, otherwise as a coloured capsule. Spawns come from the map's `info_coop_spawn` entities (player 1 / 2), else beside the single-player start.
+
+**How it works.** The host runs the game and is authoritative (listen server); the client runs the same map locally for rendering and prediction. Transport is ENet (UDP) with two channels: *reliable* (handshake, map load, portal shots and results, pings, kick reasons) and *unreliable sequenced* (inputs and snapshots). The client sends one input command per 120 Hz tick (buttons + quantised view angles, sequence numbers, several redundant recent commands in every packet). The host replies with 60 Hz snapshots of both players, the four portals, dynamic objects, doors/buttons and gun pickups, **delta-compressed against the last snapshot the client acknowledged** (about 40 bytes per snapshot while walking around; a full one is sent when the baseline is too old). Both sides use the same movement code: the client **predicts** its own movement immediately and, when a snapshot arrives, re-applies its unacknowledged commands on the authoritative state; any difference is smoothed away over ~80 ms (a snap only when it is more than 48 units). The partner and objects are **interpolated** about 100 ms behind. Portal shots are shown immediately (provisional) and sent to the host, which validates them (position and line of sight) and replies with the real portal; a refused shot is rolled back. An object you carry follows your own view for you.
+
+**Relay (optional, for players who cannot forward a port).** `tools/refract-relay` is a tiny standalone relay that pairs a host and a client by a short code and forwards their packets untouched (no game logic, no accounts). Run it on any machine with a public UDP port:
+
+```
+docker build -t refract-relay tools/refract-relay && docker run -d --restart unless-stopped -p 27101:27101/udp refract-relay
+```
+
+(or build it without Docker: `cmake -S tools/refract-relay -B build-relay && cmake --build build-relay`, then `refract-relay --port 27101`). Host with `host_relay relay.example.org:27101 SHORTCODE` (or `--host --relay relay.example.org --code SHORTCODE`), join with `connect_relay relay.example.org:27101 SHORTCODE` (or `--relay relay.example.org --code SHORTCODE`), or use the relay fields of the CO-OP panel.
+
+**Testing it.** `tests/test_net.cpp` (codecs, snapshot deltas under loss, map hash, ENet loopback and the latency/loss simulator) runs with `ctest`. `tests/net/run_net_tests.py <refract> [--relay <refract-relay>]` starts a host and a client headless on the synthetic test install and checks that both sides agree (positions, portals, a cube carried by the client and dropped on the button opens the door on both sides, a refused portal shot is rolled back, a different map file is refused) with `--netsim 75,10,5` (75 ms +-10 ms each way, 5% loss each way) on both ends. Script commands for such tests: `host`, `connect`, `netwait connected|failed|disconnected [ms]`, `netsync <tag> [ms]`, `netprint`, `netstat`, `netsim`, `netpredict`, `rpos`, `hold <keys> <ticks>`, `canfire`, `ping`.
 
 ## Checking your game files
 
@@ -105,7 +132,7 @@ The pack contains the maps plus the materials, textures, models, sounds, particl
 - **M2 - Portals** (placement, recursive rendering, teleport with momentum): *in progress — this release*
 - **M3 - Props and interaction:** static props (MDL/VVD/VTX), entity I/O (triggers, buttons, doors, cubes), physics
 - **M4 - Audio and scripting:** sound and soundscripts, VScript (Squirrel), choreographed scenes/dialog, particles
-- **M5 - Co-op**
+- **M5 - Co-op:** listen-server co-op over ENet with client prediction, delta snapshots, validated portal shots and an optional relay (see [Co-op](#co-op))
 
 What works now: zip/folder import, VPK + loose + BSP-pakfile filesystem, BSP v21 world geometry with HDR lightmaps, displacements with blend textures, brush entities, VMT (incl. Patch) / VTF (DXT1/3/5 + uncompressed) materials, translucency, Source-style movement (accel, friction, air control, step-up, crouch), brush collision, portal placement with fitting + no-portal surfaces, recursive stencil portal rendering, teleporting with momentum (flings).
 

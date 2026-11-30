@@ -1,0 +1,11 @@
+map rf_test_chamber
+netwait connected 20000
+netsync ready
+rpos 456 384 2
+wait 120
+netsync placed
+wait 700
+netprint
+netstat
+netsync done
+quit

@@ -1,0 +1,16 @@
+map rf_test_chamber
+canfire 0 0
+netwait connected 20000
+netsync ready
+rpos 456 384 2
+wait 60
+netsync placed
+wait 200
+netprint
+canfire 1 1
+netsync enabled
+wait 200
+netprint
+netstat
+netsync done
+quit

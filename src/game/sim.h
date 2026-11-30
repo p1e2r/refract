@@ -144,10 +144,36 @@ public:
     bool setBodyValue(int entity, int body);                        // clears per-group requests
     bool setBodygroup(int entity, int group, int value);
 
+    // ---- co-op / networking (src/net, sim_net.cpp). Player 0 is Game's local player; player 1 is `remote` (host side).
+    struct NetPlayer { bool active = false; int entity = 0; Vec3 origin, velocity; float pitch = 0, yaw = 0; bool ducked = false, onGround = false; };
+    NetPlayer remote;                  // host: the co-op partner, set by the net layer before every tick
+    bool netClient = false;            // client: no authoritative logic; state is applied from snapshots, tick only animates
+    bool usePlayer(int player, Vec3 eye, Vec3 dir);        // use()/pickup for player 0 or 1
+    void dropCarriedBy(int player, bool fireOutputs = true);
+    int carriedObject(int player) const { return player == 0 ? carried_ : carried1_; }   // objs_ index or -1
+    void setCarriedObject(int player, int objIndex);       // client: mirror what the host says each player holds
+    struct NetObj { Xf xf; bool visible = true, carried = false, activated = false; float open = 0, fade = 1; bool openTarget = false; int carriedBy = -1; };
+    size_t netObjectCount() const { return objs_.size(); }
+    size_t netMoverCount() const { return movers_.size(); }
+    void netGetObject(size_t i, NetObj& out) const;
+    void netSetObject(size_t i, const NetObj& in);         // client: apply (physics body + render state)
+    void netGetMover(size_t i, float& pos, bool& visible) const;
+    void netSetMover(size_t i, float pos, bool visible);   // client: apply, then call netRefreshBrushOut()
+    void netRefreshBrushOut();
+    bool netObjectRelevant(size_t i) const;       // dynamic bodies, chamber doors, buttons, gun pickups: the objects snapshots carry
+    void runAsRemote(const std::function<void()>& fn);   // run fn with the remote player's state swapped into Game
+
     struct Mover;
     struct Trig;
     struct Button;
 private:
+    // co-op internals (sim_net.cpp)
+    struct RemoteScope;
+    void netRemotePre(float dt);
+    void netRemotePost(float dt);
+    void netClientTick(float dt);
+    int carried1_ = -1;           // object carried by the remote player
+    int playerPortalBase_ = 0;    // Game::portals index of the active player's first portal (0 local, 2 remote)
     struct AnimState { bool init = false, fresh = true; std::string last; };
     std::vector<AnimState> anim_;
     AnimState& animOf(int objIndex);

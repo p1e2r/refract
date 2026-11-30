@@ -1,0 +1,20 @@
+netwait connected 20000
+netsync ready
+netsync placed
+wait 80
+ang 35 180
+wait 20
+use
+wait 20
+ang 20 180
+fwd 350
+wait 20
+use
+wait 150
+netsync dropped
+wait 200
+mover rf_door
+netprint
+netstat
+netsync done
+quit

@@ -25,6 +25,7 @@
 namespace rf {
 
 class ScriptSystem;   // script/vscript.h
+namespace net { class Session; }   // src/net/session.h
 
 struct Settings {
     float fov = 90.f;              // horizontal at 4:3, Source-style
@@ -73,7 +74,8 @@ public:
     Vec3 origin, velocity;
     float pitch = 0, yaw = 0, roll = 0;
     bool onGround = false, ducked = false;
-    Portal portals[2];
+    Portal portals[4];             // [0],[1] = player 0 (blue/orange); [2],[3] = the co-op partner's pair
+    int portalBase = 0;            // first portals[] index of the pair the local gun places (co-op client: 2)
     int teleports = 0;
 
     // Level transitions (trigger_changelevel). When set, the app loads `pendingLevel` and calls
@@ -87,6 +89,15 @@ public:
     static bool readSaveMap(const std::string& path, std::string& map);   // which map a save belongs to
     bool loadState(const std::string& path);                             // call after loadMap(map)
 
+    // ---- co-op (src/net): partner avatar / pings drawn by drawNetOverlays (src/net/net_game.cpp)
+    struct NetAvatar { bool active = false; Vec3 origin; float yaw = 0, pitch = 0; bool ducked = false; int index = 1; };
+    struct NetPing { Vec3 pos; float timeLeft = 0; int owner = 0; };
+    NetAvatar netAvatar;
+    std::vector<NetPing> netPings;
+    Vec3 viewOffset;               // prediction-error smoothing: added to the camera only
+    Vec3 portalColor(int i) const { return portals[i].color; }
+    bool project(Vec3 p, int w, int h, float& sx, float& sy) const;   // world -> screen (last frame's camera)
+    bool coopSpawn(int player, Vec3& origin, Vec3& angles) const;   // info_coop_spawn #player (or an offset of the start)
     Vec3 eye() const { return origin + Vec3{0, 0, ducked ? 28.f : 64.f}; }
     Vec3 hullMins() const { return {-16, -16, 0}; }
     Vec3 hullMaxs() const { return {16, 16, ducked ? 36.f : 72.f}; }
@@ -115,6 +126,8 @@ public:
     struct MoveStats { float maxZ = -1e9f, minZ = 1e9f, maxSpeed = 0, maxHSpeed = 0; } stats;   // test aids (script "gel stats")
 
 private:
+    friend class net::Session;
+    void drawNetOverlays(const Mat4& vp, Vec3 eye, Vec4 clip);   // partner avatar + pings (src/net/net_game.cpp)
     void move(const Input& in, float dt);
     void slideMove(float dt);
     bool stepMove(float dt);

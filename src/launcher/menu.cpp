@@ -73,9 +73,10 @@ void MainMenu::draw(float dt, const std::function<void()>& settingsUI) {
         if (phase == MenuPhase::Fresh) { const ChapterInfo* c = chapterByNumber(chapters, 1); if (c) { action = Action::PlayMap; mapToPlay = c->startMap; } }
         else confirmNewGame = true;
     }
-    if (!chapters.empty() && phase != MenuPhase::Fresh && item("CHAPTERS")) { showChapters = !showChapters; showSettings = false; }
+    if (!chapters.empty() && phase != MenuPhase::Fresh && item("CHAPTERS")) { showChapters = !showChapters; showSettings = false; showCoop = false; }
     if (item("GAME FILES")) action = Action::OpenGameFiles;
-    if (item("OPTIONS")) { showSettings = !showSettings; showChapters = false; }
+    if (coopPanel && item("CO-OP")) { showCoop = !showCoop; showChapters = false; showSettings = false; }
+    if (item("OPTIONS")) { showSettings = !showSettings; showChapters = false; showCoop = false; }
     if (item("QUIT")) action = Action::Quit;
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleVar();
@@ -103,6 +104,12 @@ void MainMenu::draw(float dt, const std::function<void()>& settingsUI) {
         ImGui::SetNextWindowPos(panelPos); ImGui::SetNextWindowSize(panelSize);
         ImGui::Begin("Options", &showSettings, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
         settingsUI();
+        ImGui::End();
+    }
+    if (showCoop && coopPanel) {
+        ImGui::SetNextWindowPos(panelPos); ImGui::SetNextWindowSize(panelSize);
+        ImGui::Begin("Co-op", &showCoop, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
+        coopPanel();
         ImGui::End();
     }
     if (confirmNewGame) {

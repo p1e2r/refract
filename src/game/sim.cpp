@@ -47,7 +47,7 @@ struct Sim::Mover {
 struct Sim::Trig {
     int ent = 0, model = 0;
     Vec3 mins, maxs;
-    bool once = false, fired = false, playerInside = false;
+    bool once = false, fired = false, playerInside = false, playerInside2 = false;
     std::vector<int> objsInside;   // entity ids
     bool cleanser = false, teleport = false;
 };
@@ -72,7 +72,7 @@ void Sim::unload() {
     elements_->unload();
     movers_.clear(); trigs_.clear(); buttons_.clear(); objs_.clear(); ost_.clear(); anim_.clear();
     brushOut_.clear(); portals_.clear(); fizzOut_.clear(); modelToMover_.clear();
-    ents.clear(); phys_.reset(); carried_ = -1; bsp_ = nullptr; game_ = nullptr; time_ = 0;
+    ents.clear(); phys_.reset(); carried_ = -1; carried1_ = -1; remote = NetPlayer{}; playerPortalBase_ = 0; bsp_ = nullptr; game_ = nullptr; time_ = 0;
     pendingLevelChange.clear();
 }
 
@@ -531,8 +531,9 @@ void Sim::pushPlayerByMovers() {
 
 void Sim::updatePhysics(float dt) {
     std::vector<PhysPortalPair> pairs;
-    if (game_->portals[0].placed && game_->portals[1].placed) {
-        const Portal& a = game_->portals[0]; const Portal& b = game_->portals[1];
+    for (int k = 0; k < 4; k += 2) {   // one pair per player (co-op: portals[2], [3] belong to player 1)
+        if (!(game_->portals[k].placed && game_->portals[k + 1].placed)) continue;
+        const Portal& a = game_->portals[k]; const Portal& b = game_->portals[k + 1];
         pairs.push_back({{a.o, a.f, a.l, a.u}, {b.o, b.f, b.l, b.u}});
     }
     phys_->setPortals(pairs);
@@ -588,6 +589,7 @@ void Sim::updateButtons(float dt) {
             if (!b.cubeOnly && !b.ballOnly) {
                 Vec3 p = game_->origin;
                 if (std::hypot(p.x - c.x, p.y - c.y) < 40.f && p.z > c.z - 8 && p.z < c.z + 24 && game_->onGround) { down = true; who = player; }
+                if (!down && remote.active) { Vec3 q = remote.origin; if (std::hypot(q.x - c.x, q.y - c.y) < 40.f && q.z > c.z - 8 && q.z < c.z + 24 && remote.onGround) { down = true; who = ents.byId(remote.entity); } }
             }
             for (size_t k = 0; k < objs_.size() && !down; k++) {
                 if (!objs_[k].dynamic || ost_[k].body < 0 || objs_[k].carried) continue;
@@ -619,8 +621,9 @@ void Sim::updateTriggers(float dt) {
         bool in = overlapsTrigger(t, pmn, pmx);
         if (in && !t.playerInside) {
             if (t.cleanser) {
-                bool any = game_->portals[0].placed || game_->portals[1].placed;
-                game_->portals[0].placed = game_->portals[1].placed = false;
+                const int pb = playerPortalBase_;
+                bool any = game_->portals[pb].placed || game_->portals[pb + 1].placed;
+                game_->portals[pb].placed = game_->portals[pb + 1].placed = false;
                 if (any) ents.fireOutput(*e, "onfizzle", player);
                 if (carried_ >= 0) dissolve(carried_, false);
             }
@@ -654,6 +657,7 @@ void Sim::updateTriggers(float dt) {
 
 void Sim::tick(float dt) {
     if (!phys_ || !game_) return;
+    if (netClient) { netClientTick(dt); return; }   // co-op client: state comes from snapshots (sim_net.inc)
     time_ += dt;
     // portal gun pickup: walking over a weapon_portalgun gives the gun
     if (portalGunPickup_ && !hasPortalGun) {
@@ -665,12 +669,14 @@ void Sim::tick(float dt) {
     updateMovers(dt);
     pushPlayerByMovers();
     updateCarry(dt);
+    netRemotePre(dt);      // co-op: the remote player's mover push + carry (sim_net.inc)
     elements_->tick(dt);   // lasers, light bridges, funnels, faith plates (set body velocities before the step)
     updatePhysics(dt);
     updateObjects(dt);
     updateButtons(dt);
     animTick(dt);
     updateTriggers(dt);
+    netRemotePost(dt);     // co-op: the remote player's triggers
     ents.update(dt);
     syncPortals();
 }
@@ -823,3 +829,5 @@ void Sim::registerAnimInputs() {
 }
 
 } // namespace rf
+
+#include "game/sim_net.inc"   // co-op support (src/net)

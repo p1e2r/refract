@@ -1,0 +1,11 @@
+netwait connected 20000
+netsync ready
+ang 0 0
+fwd 240
+wait 120
+netsync walked
+wait 360
+netprint
+netstat
+netsync done
+quit

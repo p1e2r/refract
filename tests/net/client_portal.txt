@@ -1,0 +1,22 @@
+netwait connected 20000
+netsync ready
+netsync placed
+wait 60
+ang 0 90
+wait 10
+shoot blue
+wait 20
+ang 0 180
+wait 10
+shoot orange
+wait 40
+netprint
+ang 0 90
+fwd 330
+wait 60
+netprint
+wait 300
+netprint
+netstat
+netsync done
+quit
