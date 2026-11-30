@@ -124,7 +124,6 @@ private:
     ParticleManager particles_;
     void registerParticleEntities();   // info_particle_system (game.cpp)
     BeamRenderer beams_;            // lasers, light bridges, funnels (sim_.elements())
-    BeamRenderer beams_;            // lasers, light bridges, funnels (sim_.elements())
     std::vector<DynLight> dynLights_;
     float lastRenderTime_ = 0;
     void renderScene(int w, int h);

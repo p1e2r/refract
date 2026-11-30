@@ -4,7 +4,6 @@
 #include <vector>
 #include "game/game.h"
 #include "game/elements/elements.h"
-#include "game/elements/elements.h"
 #include "scenes/scene_entities.h"
 #include "render/rhi.h"
 #include "core/log.h"
@@ -307,8 +306,6 @@ void Game::move(const Input& in, float dt) {
     Vec3 wishDir = normalize(wish);
     // test elements: an excursion funnel owns the velocity (no gravity); faith-plate flights suppress air control
     if (sim_.elements().playerMove(*this, wishDir * wishSpeed, dt, wishSpeed)) { slideMove(dt); onGround = false; return; }
-    // test elements: an excursion funnel owns the velocity (no gravity); faith-plate flights suppress air control
-    if (sim_.elements().playerMove(*this, wishDir * wishSpeed, dt, wishSpeed)) { slideMove(dt); onGround = false; return; }
 
     if (onGround) {
         // friction
@@ -525,7 +522,6 @@ void Game::initRender() {
     models_.init();
     overlays_.init();
     beams_.init();
-    beams_.init();
     particles_.init(&vfs_, &ms_);
     sky_.init();
     rhi::VertexLayout L; L.stride = 20; L.count = 2;
@@ -643,7 +639,6 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     particles_.draw(vp, eyeP, clip, rs_);
     models_.draw(staticProps_, vp, eyeP, clip, true, ms_, 1.f, rs_);
     models_.draw(simInstances_, vp, eyeP, clip, true, ms_, 1.f, rs_);
-    beams_.draw(sim_.elements(), ms_, vfs_, vp, eyeP, clip, rs_);   // lasers, light bridges, funnels
     beams_.draw(sim_.elements(), ms_, vfs_, vp, eyeP, clip, rs_);   // lasers, light bridges, funnels
 
     // rims + closed portals (only one placed)
