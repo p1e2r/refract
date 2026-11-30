@@ -76,6 +76,7 @@ public:
     void drawIndexed(int first, int count) override;
     void drawTransient(const void* v, size_t bytes, int count) override;
     void generateMips(Texture* t) override;
+    bool updateTexture(Texture* t, int x, int y, int w, int h, const void* rgba8) override;
     bool readback1x1(RenderTarget* rt, float out[4]) override;
 
     void imguiInit(SDL_Window* w) override { ImGui_ImplSDL3_InitForOpenGL(w, ctx_); ImGui_ImplOpenGL3_Init("#version 410 core"); }
@@ -339,6 +340,19 @@ void GLDevice::generateMips(Texture* t) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, g->id);
     glGenerateMipmap(GL_TEXTURE_2D);
+}
+
+bool GLDevice::updateTexture(Texture* t, int x, int y, int w, int h, const void* rgba8) {
+    auto* g = static_cast<GLTexture*>(t);
+    if (!g || g->target != GL_TEXTURE_2D || g->desc.format != Format::RGBA8 || w <= 0 || h <= 0) return false;
+    GLint prev = 0;
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev);
+    glBindTexture(GL_TEXTURE_2D, g->id);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba8);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)prev);
+    return true;
 }
 
 bool GLDevice::readback1x1(RenderTarget* r, float out[4]) {

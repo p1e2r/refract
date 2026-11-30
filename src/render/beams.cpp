@@ -156,4 +156,40 @@ void BeamRenderer::draw(const Elements& el, MaterialSystem& ms, Vfs& vfs, const 
     D.setState(base);
 }
 
+void BeamRenderer::drawRibbons(const std::vector<Ribbon>& ribbons, MaterialSystem& ms, Vfs& vfs, const Mat4& vp, Vec3 eye, Vec4 clip,
+                               const rhi::RenderState& base) {
+    if (!prog_ || ribbons.empty()) return;
+    if (!ribbonResolved_ && loadId_ < 0) { ribbonResolved_ = true; resolve(vfs); }
+    auto& D = rhi::dev();
+    D.setShader(prog_);
+    rhi::PassUniforms pu = makePassUniforms(vp, clip, eye, 1.f, nullptr);
+    D.setUniforms(0, &pu, sizeof pu);
+    struct { float tint[4]; int32_t mode[4]; float params[4]; } u{};
+    u.tint[0] = u.tint[1] = u.tint[2] = u.tint[3] = 1.f;
+    u.params[0] = 0.f;
+    Material* m = laserMat.empty() ? nullptr : ms.get(laserMat);
+    bool ok = m && m->base && !m->shader.empty();
+    D.setTexture(0, ok ? m->base : D.white());
+    u.mode[0] = 1; u.mode[1] = ok ? 1 : 0;
+    D.setUniforms(1, &u, sizeof u);
+    rhi::RenderState st = base;
+    st.depthWrite = false; st.blend = rhi::Blend::Additive;
+    D.setState(st);
+    std::vector<V> v;
+    for (const Ribbon& r : ribbons) {
+        Vec3 d = r.b - r.a; float len = length(d);
+        if (len < 0.5f) continue;
+        d = d / len;
+        Vec3 mid = (r.a + r.b) * 0.5f;
+        Vec3 side = cross(d, eye - mid);
+        if (length(side) < 1e-4f) continue;
+        side = normalize(side) * r.halfWidth;
+        float c[3] = {r.color[0] * r.alpha, r.color[1] * r.alpha, r.color[2] * r.alpha};
+        float u1 = len / 64.f;
+        quad(v, vert(r.a - side, 0, 0, c), vert(r.a + side, 0, 1, c), vert(r.b + side, u1, 1, c), vert(r.b - side, u1, 0, c));
+    }
+    if (!v.empty()) D.drawTransient(v.data(), v.size() * sizeof(V), (int)v.size());
+    D.setState(base);
+}
+
 } // namespace rf

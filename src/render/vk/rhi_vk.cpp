@@ -180,6 +180,7 @@ public:
     void drawIndexed(int first, int count) override;
     void drawTransient(const void* v, size_t bytes, int count) override;
     void generateMips(Texture* t) override;
+    bool updateTexture(Texture* t, int x, int y, int w, int h, const void* rgba8) override;
     bool readback1x1(RenderTarget* rt, float out[4]) override;
 
     void imguiInit(SDL_Window* w) override;
@@ -1171,6 +1172,31 @@ void VkDevice_::drawTransient(const void* v, size_t bytes, int count) {
     vkCmdBindVertexBuffers(cmd, 0, 1, &vtx_.buf, &abs);
     boundVb_ = vtx_.buf; boundVbOff_ = abs;
     vkCmdDraw(cmd, (uint32_t)count, 1, 0, 0);
+}
+
+bool VkDevice_::updateTexture(Texture* tt, int x, int y, int w, int h, const void* rgba8) {
+    auto* t = static_cast<VkTex*>(tt);
+    if (!t || !textures_.count(t) || t->desc.type != TexType::Tex2D || t->desc.format != Format::RGBA8 || w <= 0 || h <= 0) return false;
+    VkDeviceSize sz = (VkDeviceSize)w * h * 4;
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; bci.size = sz; bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    VmaAllocationCreateInfo sac{}; sac.usage = VMA_MEMORY_USAGE_AUTO;
+    sac.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VkBuffer sb; VmaAllocation sa; VmaAllocationInfo ai;
+    if (vmaCreateBuffer(vma_, &bci, &sac, &sb, &sa, &ai) != VK_SUCCESS) return false;
+    std::memcpy(ai.pMappedData, rgba8, (size_t)sz);
+    vmaFlushAllocation(vma_, sa, 0, VK_WHOLE_SIZE);
+    staging_.push_back({sb, sa});
+    stagedBytes_ += sz;
+    VkCommandBuffer cmd = uploadCmd();
+    // the barrier also orders the copy after earlier frames' reads of this image (same queue)
+    transition(cmd, t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1);
+    VkBufferImageCopy r{};
+    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.imageOffset = {x, y, 0};
+    r.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyBufferToImage(cmd, sb, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    transition(cmd, t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    return true;
 }
 
 void VkDevice_::generateMips(Texture* tt) {

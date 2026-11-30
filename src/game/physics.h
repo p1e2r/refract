@@ -51,6 +51,7 @@ public:
     void setVelocity(int h, Vec3 v, Vec3 angular);
     void setTransform(int h, const Xf& xf);
     void setGravityFactor(int h, float g);
+    void setSurface(int h, float friction, float restitution);   // per-body override (gel-painted objects)
     void wake(int h);
     void bounds(int h, Vec3& mins, Vec3& maxs) const;   // world AABB
     bool isDynamic(int h) const;

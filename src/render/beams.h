@@ -8,6 +8,7 @@
 #include "render/materials.h"
 #include "render/rhi.h"
 #include <string>
+#include <vector>
 
 namespace rf {
 
@@ -17,12 +18,17 @@ class BeamRenderer {
 public:
     void init();
     void draw(const Elements& el, MaterialSystem& ms, Vfs& vfs, const Mat4& vp, Vec3 eye, Vec4 clip, const rhi::RenderState& base);
+    // Extra camera-facing laser-look ribbons (turret laser sights and bullet tracers, src/game/turrets).
+    struct Ribbon { Vec3 a, b; float color[3]; float halfWidth; float alpha; };
+    void drawRibbons(const std::vector<Ribbon>& ribbons, MaterialSystem& ms, Vfs& vfs, const Mat4& vp, Vec3 eye, Vec4 clip,
+                     const rhi::RenderState& base);
     // resolved material names ("" = procedural), valid after the first draw of a map
     std::string laserMat, bridgeMat, funnelMat;
 private:
     void resolve(Vfs& vfs);
     rhi::Shader* prog_ = nullptr;
     int loadId_ = -1;
+    bool ribbonResolved_ = false;
 };
 
 } // namespace rf

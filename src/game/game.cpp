@@ -124,6 +124,9 @@ bool Game::loadMap(const std::string& name, std::string& err) {
     registerSceneEntities(sim_, *this);   // choreographed scenes + closed captions
     particles_.loadMap(name);
     registerParticleEntities();
+    paint_.load(bsp_, world_, ms_, vfs_, sim_.ents);          // gels: paint atlas + info_paint_sprayer
+    paintRender_.build(paint_, world_, bsp_, ms_, vfs_);
+    turrets_.load(*this);                                     // npc_portal_turret_floor AI
     stage("entities+physics");
     {
         models_.clear();
@@ -147,6 +150,8 @@ bool Game::loadMap(const std::string& name, std::string& err) {
         origin.z += 2;
     }
     velocity = {};
+    spawnOrigin_ = origin; spawnYaw_ = yaw; spawnPitch_ = pitch;
+    dead = false; deadTime = 0; deaths = 0; stats = MoveStats{};
     portals[0] = {}; portals[1] = {};
     portals[0].color = {0.25f, 0.6f, 1.f};
     portals[1].color = {1.f, 0.55f, 0.1f};
@@ -163,6 +168,7 @@ bool Game::loadMap(const std::string& name, std::string& err) {
 
 void Game::unload() {
     particles_.clear();
+    paint_.unload(); turrets_.unload(); paintRender_.destroy();
     if (scripts_) scripts_->shutdown();
     if (audio_) { audio_->stopAll(); clearEntitySounds(*this); }
     sim_.unload();
@@ -307,11 +313,15 @@ void Game::move(const Input& in, float dt) {
     // test elements: an excursion funnel owns the velocity (no gravity); faith-plate flights suppress air control
     if (sim_.elements().playerMove(*this, wishDir * wishSpeed, dt, wishSpeed)) { slideMove(dt); onGround = false; return; }
 
+    // gels: what is under the feet (propulsion: little friction, slow build-up to a high wish speed)
+    const Vec3 v0 = velocity;
+    const PaintMoveFx gel = paint_.groundEffects(*this);
+    if (!ducked) wishSpeed *= gel.speed;
     if (onGround) {
         // friction
         float sp = length(Vec3{velocity.x, velocity.y, 0});
         if (sp > 0.1f) {
-            float drop = std::max(sp, kStopSpeed) * kFriction * dt;
+            float drop = std::max(sp, kStopSpeed) * kFriction * gel.friction * dt;
             float ns = std::max(0.f, sp - drop) / sp;
             velocity.x *= ns; velocity.y *= ns;
         }
@@ -325,7 +335,7 @@ void Game::move(const Input& in, float dt) {
         float as = std::min(accel * dt * wishSpeed, add);
         velocity += wishDir * as;
     };
-    if (onGround) accelerate(kAccel, 1e9f);
+    if (onGround) accelerate(kAccel * gel.accel, 1e9f);
     else accelerate(kAirAccel, kAirCap);
 
     if (!onGround) velocity.z -= kGravity * dt * 0.5f;
@@ -335,6 +345,7 @@ void Game::move(const Input& in, float dt) {
     else slideMove(dt);
 
     categorize();
+    paint_.afterMove(*this, v0, in.jump, in.duck, dt);   // repulsion gel: floor / wall bounce
     if (!onGround) velocity.z -= kGravity * dt * 0.5f;
     else if (velocity.z < 0) velocity.z = 0;
 }
@@ -387,15 +398,21 @@ void Game::tick(const Input& in, float dt) {
     if (yaw > 180) yaw -= 360;
     if (yaw < -180) yaw += 360;
 
+    if (dead) { deadTime += dt; velocity = {}; if (deadTime >= 2.f) respawn(); }
+    else if (health() <= 0.f) { dead = true; deadTime = 0; deaths++; velocity = {}; lastMessage = "You died"; messageTime = 2.f; }
     Vec3 prevC = origin + (hullMins() + hullMaxs()) * 0.5f;
-    move(in, dt);
-    if (!noclip) checkTeleport(prevC);
+    if (!dead) move(in, dt);
+    if (!noclip && !dead) checkTeleport(prevC);
     if (!noclip && pendingLevel.empty()) checkChangeLevels();
 
     Vec3 f, l, u; angleVectors(pitch, yaw, f, l, u);
     if (in.use && !lastUse_ && !sim_.use(eye(), f)) entitySoundsUseDenied(*this);
     lastUse_ = in.use;
     sim_.tick(dt);
+    paint_.tick(dt, *this);      // sprayer blobs, splats, painted objects
+    turrets_.tick(dt, *this);
+    stats.maxZ = std::max(stats.maxZ, origin.z); stats.minZ = std::min(stats.minZ, origin.z);
+    stats.maxSpeed = std::max(stats.maxSpeed, length(velocity)); stats.maxHSpeed = std::max(stats.maxHSpeed, length(Vec3{velocity.x, velocity.y, 0}));
     particles_.update(dt);
     tickScenes(dt);
     if (scripts_) scripts_->tick(dt);   // VScript think functions
@@ -452,11 +469,12 @@ bool Game::surfacePortalable(const Trace& t) const {
     };
     if (unusable(ti)) ti = faceTexinfoAt(t.end, t.normal);   // brush side carries no visible material: use the face
     if (ti < 0 || ti >= (int)bsp_.texinfo.size()) return false;
-    if (bsp_.texinfo[ti].flags & (SURF_NOPORTAL | SURF_SKY | SURF_SKY2D | SURF_TRANS | SURF_NODRAW)) return false;
+    const bool gel = paint_.portalable(t.end, t.normal);   // conversion gel makes any (drawn) surface portalable
+    if (bsp_.texinfo[ti].flags & ((gel ? 0u : SURF_NOPORTAL) | SURF_SKY | SURF_SKY2D | SURF_TRANS | SURF_NODRAW)) return false;
     const std::string& n = bsp_.texName(ti);
     if (n.empty()) return false;
     Material* m = ms_.get(n);
-    if (m->noPortal || m->translucent || m->water || m->sky) return false;
+    if ((m->noPortal && !gel) || m->translucent || m->water || m->sky) return false;
     std::string ln = m->name;
     if (ln.rfind("tools/", 0) == 0) return false;
     return true;
@@ -582,6 +600,7 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     stencil(level, StencilOp::Keep);
     sky_.draw(proj_, f, l, u, rs_);
     world_.draw(vp, eyeP, clip, false, rs_);
+    paintRender_.drawSurfaces(paint_, world_, vp, eyeP, clip, rs_, &dynLights_, 1.f, time_);   // gel layer on the painted world faces
     {
         float ex = 1.f;
         models_.draw(staticProps_, vp, eyeP, clip, false, ms_, ex, rs_);
@@ -640,6 +659,12 @@ void Game::renderLevel(const Mat4& vp, Vec3 eyeP, Vec3 f, Vec3 l, Vec3 u, Vec4 c
     models_.draw(staticProps_, vp, eyeP, clip, true, ms_, 1.f, rs_);
     models_.draw(simInstances_, vp, eyeP, clip, true, ms_, 1.f, rs_);
     beams_.draw(sim_.elements(), ms_, vfs_, vp, eyeP, clip, rs_);   // lasers, light bridges, funnels
+    {   // turret laser sights + tracers (the laser beam look), gel blobs
+        std::vector<BeamRenderer::Ribbon> rib;
+        for (const TurretBeam& b : turrets_.beams()) rib.push_back({b.a, b.b, {b.color.x, b.color.y, b.color.z}, b.width * 2.2f, b.alpha});
+        if (!rib.empty()) beams_.drawRibbons(rib, ms_, vfs_, vp, eyeP, clip, rs_);
+        paintRender_.drawBlobs(paint_, vp, eyeP, f, l, u, clip, rs_, 1.f, time_);
+    }
 
     // rims + closed portals (only one placed)
     rs_.blend = rhi::Blend::Alpha; rs_.depthWrite = false;
@@ -706,6 +731,7 @@ void Game::refreshSimInstances() {
         mi.center = o.xf.o; mi.radius = length(g->maxs - g->mins);
         mi.ambient = sampleLight(o.xf.o + Vec3{0, 0, 8});
         mi.tint = Vec3{1, 1, 1} * o.fade;
+        if (PaintType pt = paint_.objectPaint(o.entity); pt != PaintType::None) mi.tint = lerp(mi.tint, paintColor(pt) * o.fade, 0.7f);   // gel coat
         mi.body = o.body;
         for (auto& bg : o.bodyGroups) mi.body = g->withBodygroup(mi.body, bg.first, bg.second);
         if (g->skinnable) { SimSeqChoice c = chooseSimSequence(*g, o); poseInstance(mi, c.seq, c.cycle); }
@@ -715,6 +741,7 @@ void Game::refreshSimInstances() {
 
 void Game::render(int w, int h) {
     refreshSimInstances();
+    paintRender_.update(paint_);   // upload new gel texels
     post_.beginScene(w, h);
     renderScene(w, h);
     float now = time_;

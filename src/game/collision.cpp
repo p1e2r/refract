@@ -37,7 +37,7 @@ void Collision::build(const Bsp& b) {
     while ((size_t)gx * gy * gz > 2000000) { cell *= 2; gx = (gx + 1) / 2; gy = (gy + 1) / 2; gz = (gz + 1) / 2; }
     cells.assign((size_t)gx * gy * gz, {});
     for (size_t i = 0; i < boxes.size(); i++) {
-        if (!(b.brushes[i].contents & (MASK_PLAYERSOLID | MASK_PORTALSHOT))) continue;
+        if (!(b.brushes[i].contents & (MASK_PLAYERSOLID | MASK_PORTALSHOT | 0x20u /*CONTENTS_WATER: gel washing*/))) continue;
         auto& bx = boxes[i];
         int x0 = std::clamp((int)std::floor((bx.mins.x - gmin.x) / cell), 0, gx - 1), x1 = std::clamp((int)std::floor((bx.maxs.x - gmin.x) / cell), 0, gx - 1);
         int y0 = std::clamp((int)std::floor((bx.mins.y - gmin.y) / cell), 0, gy - 1), y1 = std::clamp((int)std::floor((bx.maxs.y - gmin.y) / cell), 0, gy - 1);

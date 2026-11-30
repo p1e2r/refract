@@ -70,6 +70,10 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
 
     Atlas atlas;
     faceLight_.assign(bsp.faces.size(), Vec3{0.5f, 0.5f, 0.5f});
+    faceLm_.assign(bsp.faces.size(), FaceLm{});
+    faceRange_.assign(bsp.faces.size(), FaceRange{});
+    struct Pending { int face; const std::vector<WorldVertex>* vec; size_t start, count; };
+    std::vector<Pending> pending;   // opaque model-0 faces -> vertex ranges (resolved once the batches are concatenated)
     std::map<std::pair<int, Material*>, std::vector<WorldVertex>> opaque, trans;
     std::map<std::pair<int, Material*>, Vec3> transCenter;
     int skipped = 0;
@@ -128,6 +132,7 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
             Vec3 avg{};
             for (int k = 0; k < lw * lh; k++) avg += decodeLux(bsp.lighting[base + k]);
             faceLight_[ref.face] = avg / (float)(lw * lh);
+            faceLm_[ref.face] = FaceLm{ax + 1, ay + 1, lw, lh, bumpLM};
         } else hasLM = false;
 
         float faceCube = -1.f;
@@ -164,6 +169,7 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
         auto key = std::make_pair(ref.model, mat);
         auto& out = tr ? trans[key] : opaque[key];
         if (tr) { Vec3 c{}; for (auto& p : poly) c += xform(p); transCenter[key] = c / (float)poly.size(); }
+        const size_t startSize = out.size();
 
         if (f.dispinfo >= 0 && f.dispinfo < (int)bsp.disps.size() && poly.size() == 4) {
             const BspDispInfo& di = bsp.disps[f.dispinfo];
@@ -203,12 +209,15 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
             for (auto& p : poly) pv.push_back(mkv(p, p, 0));
             for (size_t i = 1; i + 1 < pv.size(); i++) { out.push_back(pv[0]); out.push_back(pv[i]); out.push_back(pv[i + 1]); }
         }
+        if (!tr && ref.model == 0 && out.size() > startSize) pending.push_back({ref.face, &out, startSize, out.size() - startSize});
     }
 
     // finalize lightmap V coordinates
     std::vector<WorldVertex> all;
+    std::map<const std::vector<WorldVertex>*, size_t> vecBase;
     auto emit = [&](auto& m, bool tr) {
         for (auto& [key, vs] : m) {
+            vecBase[&vs] = all.size();
             DrawBatch b{key.second, (int)all.size(), (int)vs.size(), tr, tr ? transCenter[key] : Vec3{}, key.first};
             for (auto v : vs) { v.lm[1] /= atlas.h; all.push_back(v); }
             batches_.push_back(b);
@@ -216,6 +225,7 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
     };
     emit(opaque, false);
     emit(trans, true);
+    for (const Pending& pd : pending) faceRange_[pd.face] = FaceRange{(int)(vecBase[pd.vec] + pd.start), (int)pd.count};
 
     auto& D = rhi::dev();
     if (!all.empty()) vbo_ = D.createBuffer(rhi::BufferKind::Vertex, all.size() * sizeof(WorldVertex), all.data());
@@ -235,6 +245,7 @@ bool WorldRenderer::build(const Bsp& bsp, MaterialSystem& ms) {
             lmTex_[L] = D.createTexture(d, &p, &sz);
         }
     }
+    lmW_ = atlas.w; lmH_ = atlas.h;
     RF_LOG("world: %zu verts, %zu batches, lightmap atlas %dx%d, %d faces skipped", all.size(), batches_.size(), atlas.w, atlas.h, skipped);
     return true;
 }

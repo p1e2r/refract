@@ -170,6 +170,12 @@ void Sim::spawnAll() {
             ost_[i].body = phys_->addBox(bx, o.halfExtents, kCubeMass);
             ost_[i].cubeType = e.getInt("cubetype", 0);
             ost_[i].baseSkin = o.skin;
+        } else if (c == "npc_portal_turret_floor") {   // AI lives in src/game/turrets; here: physics body, carry, fizzling
+            int i = addObj("models/npcs/turret/turret.mdl", true);
+            SimObject& o = objs_[i];
+            o.halfExtents = {12, 12, 30};
+            Xf bx = o.xf; bx.o = o.xf.o + o.xf.ax[2] * o.halfExtents.z;
+            ost_[i].body = phys_->addBox(bx, o.halfExtents, 30.f);
         } else if (c == "prop_floor_button" || c == "prop_under_floor_button" || c == "prop_floor_cube_button" || c == "prop_floor_ball_button") {
             int i = addObj(c == "prop_floor_button" ? "models/props/portal_button.mdl" : "", false);
             auto b = std::make_unique<Button>(); b->obj = i; b->floor = true;
@@ -289,6 +295,8 @@ void Sim::registerInputs() {
 // ------------------------------------------------------------------ helpers
 int Sim::objIndexByEntity(int id) const { for (size_t i = 0; i < objs_.size(); i++) if (objs_[i].entity == id) return (int)i; return -1; }
 int Sim::moverIndexByEntity(int id) const { for (size_t i = 0; i < movers_.size(); i++) if (movers_[i]->ent == id) return (int)i; return -1; }
+int Sim::objectBody(int id) const { int i = objIndexByEntity(id); return i >= 0 ? ost_[i].body : -1; }
+SimObject* Sim::objectByEntity(int id) { int i = objIndexByEntity(id); return i >= 0 ? &objs_[i] : nullptr; }
 const SimObject* Sim::findObject(const std::string& tn) const { for (auto& o : objs_) if (lower(o.targetname) == lower(tn)) return &o; return nullptr; }
 Mat4 Sim::brushModelTransform(int model) const {
     if (model > 0 && model < (int)modelToMover_.size() && modelToMover_[model] >= 0) return movers_[modelToMover_[model]]->current().toMat4();
@@ -475,6 +483,11 @@ void Sim::updateCarry(float dt) {
     Vec3 c = phys_->center(ost_[i].body);
     if (length(c - eye) > 160.f) { dropCarried(); return; }   // snagged on something
     Vec3 v = (target - c) * std::min(1.f / std::max(dt, 1e-3f), 15.f);
+    if (objs_[i].classname == "npc_portal_turret_floor") {   // a carried turret stays upright (keeps its heading)
+        Vec3 fw = phys_->transform(ost_[i].body).ax[0];
+        Xf up = Xf::fromAngles(c, Vec3{0, rad2deg(std::atan2(fw.y, fw.x)), 0});
+        phys_->setTransform(ost_[i].body, up);
+    }
     phys_->setVelocity(ost_[i].body, v + game_->velocity * 0.5f, {});
     phys_->wake(ost_[i].body);
 }
@@ -536,6 +549,9 @@ void Sim::updateObjects(float dt) {
             Vec3 mn, mx; phys_->bounds(st.body, mn, mx);
             o.xf.o = c - Vec3{0, 0, kCubeHalf};
             o.mat = o.xf.toMat4();
+            if (o.classname == "npc_portal_turret_floor") {   // turrets keep their physics orientation (tipping over)
+                o.xf = phys_->transform(st.body); o.xf.o = c - o.xf.ax[2] * o.halfExtents.z; o.mat = o.xf.toMat4();
+            }
         }
         if (st.dissolveT >= 0) {
             st.dissolveT += dt;

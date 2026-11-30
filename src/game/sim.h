@@ -114,6 +114,9 @@ public:
     EntitySystem ents;
     Physics* physics() { return phys_.get(); }
     const SimObject* findObject(const std::string& targetname) const;
+    // Physics body handle (-1 none) / mutable object by entity id (gels + turrets: src/game/paint, src/game/turrets).
+    int objectBody(int entity) const;
+    SimObject* objectByEntity(int entity);
     // Brush mover state by targetname: position 0 (closed) .. 1 (open); returns false if not found.
     bool moverPosition(const std::string& targetname, float& pos) const;
     // Teleport / launch an object (by targetname) - for scripts.

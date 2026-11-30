@@ -165,7 +165,7 @@ void Elements::tickLasers(float dt) {
         }
     }
     if (hurt) { playerHealth = std::max(0.f, playerHealth - laser::kPlayerDps * dt); playerLaserHits++; }
-    else playerHealth = std::min(100.f, playerHealth + 10.f * dt);
+    else if (time_ - playerHurtAt > 3.f) playerHealth = std::min(100.f, playerHealth + 10.f * dt);
 }
 
 } // namespace rf

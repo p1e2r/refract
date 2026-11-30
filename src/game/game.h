@@ -10,6 +10,9 @@
 #include "render/lights.h"
 #include "render/beams.h"
 #include "render/particles.h"
+#include "render/paint.h"
+#include "game/paint/paint.h"
+#include "game/turrets/turrets.h"
 #include "render/beams.h"
 #include "formats/bsp_extra.h"
 #include "formats/bsp_tree.h"
@@ -98,6 +101,19 @@ public:
     ParticleManager& particles() { return particles_; }  // .pcf effects (src/render/particles.h)
     const WorldRenderer& world() const { return world_; }
 
+    // ---- gels + turrets + player health (src/game/paint, src/game/turrets, src/game/gels.cpp)
+    PaintSystem& paint() { return paint_; }
+    TurretSystem& turrets() { return turrets_; }
+    float health();                // shared with the laser damage in Elements::playerHealth
+    bool dead = false;             // dying: movement is frozen until the respawn
+    float deadTime = 0;
+    int deaths = 0;
+    void damagePlayer(float amount, Vec3 fromDir = {});   // turret bullets etc.; lasers write Elements::playerHealth directly
+    void respawn();                                        // back to the map's start with full health
+    void paintCheckPortals();                              // fizzle portals whose conversion gel was washed off
+    void gelScript(const std::string& line);               // test command: "gel <...>" (gels.cpp)
+    struct MoveStats { float maxZ = -1e9f, minZ = 1e9f, maxSpeed = 0, maxHSpeed = 0; } stats;   // test aids (script "gel stats")
+
 private:
     void move(const Input& in, float dt);
     void slideMove(float dt);
@@ -124,6 +140,10 @@ private:
     ParticleManager particles_;
     void registerParticleEntities();   // info_particle_system (game.cpp)
     BeamRenderer beams_;            // lasers, light bridges, funnels (sim_.elements())
+    PaintSystem paint_;
+    TurretSystem turrets_;
+    PaintRenderer paintRender_;
+    Vec3 spawnOrigin_; float spawnYaw_ = 0, spawnPitch_ = 0;
     std::vector<DynLight> dynLights_;
     float lastRenderTime_ = 0;
     void renderScene(int w, int h);

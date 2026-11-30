@@ -451,6 +451,7 @@ void runScript(Input& in) {
         if (cmd == "caption") { std::string t; float d = 3; ss >> t >> d; showCaption(t, d); continue; }
         if (cmd == "elem") { std::string r; std::getline(ss, r); A.game->sim().elements().script(r); continue; }   // test elements
         if (cmd == "vscript") { std::string code; std::getline(ss, code); consoleExec("script" + code); continue; }   // run Squirrel code
+        if (cmd == "gel") { std::string r; std::getline(ss, r); A.game->gelScript(r); continue; }   // gels / turrets / player health tests
         if (cmd == "quit") { A.running = false; return; }
     }
 }

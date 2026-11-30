@@ -59,6 +59,7 @@ public:
 
     // ---- state (tests / HUD)
     float playerHealth = 100.f;
+    float playerHurtAt = -100.f;      // time() of the last damage from outside the lasers (turrets): regeneration waits
     int playerLaserHits = 0;          // ticks the player spent in a beam
     bool playerInFunnel() const { return playerFunnel_ >= 0; }
 

@@ -130,6 +130,9 @@ public:
 
     // ---- misc
     virtual void generateMips(Texture* t) = 0;     // outside a pass
+    // Replace a rectangle of mip 0 of an RGBA8 2D texture (tightly packed rows, top row first). Callable any time
+    // (Vulkan records it on the upload queue ahead of this frame). Returns false if unsupported for `t`.
+    virtual bool updateTexture(Texture* t, int x, int y, int w, int h, const void* rgba8) { (void)t; (void)x; (void)y; (void)w; (void)h; (void)rgba8; return false; }
     // Read texel (0,0) of a float render target (outside a pass). Vulkan returns the value from a
     // previous frame (no GPU stall); false if nothing is available yet.
     virtual bool readback1x1(RenderTarget* rt, float out[4]) = 0;
