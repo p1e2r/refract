@@ -32,6 +32,7 @@ struct ScriptHost {
     std::function<void(Entity&)> propCreated;                                  // CreateProp: make it visible
     std::function<void(Entity&)> modelChanged;                                 // SetModel
     std::function<void(Entity&)> destroyed;                                    // Destroy(): drop the game object
+    std::function<void(const std::string& name, Vec3 origin, Vec3 angles)> dispatchParticle;   // DispatchParticleEffect
     std::string mapName;
     bool multiplayer = false;
 };
