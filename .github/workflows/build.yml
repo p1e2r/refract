@@ -20,7 +20,7 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact: refract-linux
-          - os: macos-14
+          - os: macos-15
             artifact: refract-macos
           - os: windows-latest
             artifact: refract-windows
@@ -34,7 +34,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgl1-mesa-dev libx11-dev libxext-dev libxrandr-dev \
-            libxcursor-dev libxi-dev libxss-dev libwayland-dev libxkbcommon-dev \
+            libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libxinerama-dev libdrm-dev libgbm-dev libwayland-dev libxkbcommon-dev \
             libegl1-mesa-dev libpulse-dev libasound2-dev ninja-build \
             mesa-vulkan-drivers vulkan-validationlayers xvfb python3-numpy
 
