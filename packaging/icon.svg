@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14323a"/><stop offset="1" stop-color="#0a1418"/>
+    </linearGradient>
+    <linearGradient id="slab" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#bff6ee" stop-opacity="0.55"/><stop offset="1" stop-color="#5fd3c4" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e9fffb"/><stop offset="1" stop-color="#7cf2df"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <!-- refracted beam: steep in air, shallow inside the slab, steep again -->
+  <polyline points="150,170 430,420 600,520 880,790" fill="none" stroke="#7cf2df" stroke-width="54" stroke-linejoin="round" stroke-linecap="round" filter="url(#glow)" opacity="0.75"/>
+  <!-- thick glass slab, tilted -->
+  <g transform="rotate(-22 512 512)">
+    <rect x="232" y="420" width="560" height="190" rx="28" fill="url(#slab)" stroke="#d8fff8" stroke-width="16"/>
+    <line x1="262" y1="440" x2="762" y2="440" stroke="#ffffff" stroke-width="8" stroke-linecap="round" opacity="0.55"/>
+  </g>
+  <polyline points="150,170 430,420 600,520 880,790" fill="none" stroke="url(#beam)" stroke-width="26" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="430" cy="420" r="20" fill="#ffffff"/>
+  <circle cx="600" cy="520" r="20" fill="#ffffff"/>
+</svg>

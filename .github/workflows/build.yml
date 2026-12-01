@@ -108,6 +108,8 @@ jobs:
           codesign --force --deep --sign - "$APP"
           mkdir -p dist
           ditto -c -k --keepParent "$APP" dist/Refract-macos.zip
+          mkdir -p dmgroot && cp -R "$APP" dmgroot/ && ln -s /Applications dmgroot/Applications
+          hdiutil create -volname Refract -srcfolder dmgroot -ov -format UDZO dist/Refract.dmg
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -115,6 +117,10 @@ jobs:
         run: |
           mkdir -p dist
           cp build/Release/refract.exe dist/
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -f "$ISCC" ] || choco install innosetup -y --no-progress
+          "$ISCC" //Q "//DAppVersion=0.1.${{ github.run_number }}" "//DSrcDir=$(cygpath -w "$PWD/dist")" packaging/refract.iss
+          test -f dist/Refract-Setup.exe
 
       - uses: actions/upload-artifact@v4
         with:
@@ -136,12 +142,17 @@ jobs:
         run: |
           mkdir -p out
           (cd artifacts/refract-linux && chmod +x refract && zip -r ../../out/refract-linux.zip .)
+          mv artifacts/refract-windows/Refract-Setup.exe out/Refract-Setup.exe
           (cd artifacts/refract-windows && zip -r ../../out/refract-windows.zip .)
           cp artifacts/refract-macos/Refract-macos.zip out/refract-macos.zip
+          cp artifacts/refract-macos/Refract.dmg out/Refract.dmg
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: out/*.zip
+          files: |
+            out/*.zip
+            out/*.dmg
+            out/*.exe
           generate_release_notes: true
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v0.1.{0}', github.run_number) }}
           name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Refract v0.1.{0}', github.run_number) }}

@@ -208,7 +208,10 @@ if(APPLE)
     endif()
   endif()
   if(REFRACT_MACOS_BUNDLE)
+    target_sources(refract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/packaging/refract.icns)
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/packaging/refract.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(refract PROPERTIES
+      MACOSX_BUNDLE_ICON_FILE refract.icns
       MACOSX_BUNDLE ON
       OUTPUT_NAME Refract
       MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Info.plist.in
@@ -247,6 +250,7 @@ if(APPLE)
     message(STATUS "MoltenVK not found: Refract.app will use a system Vulkan loader if present, else OpenGL")
   endif()
 elseif(WIN32)
+  target_sources(refract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/packaging/refract.rc)
   target_link_libraries(refract PRIVATE opengl32)
   set_target_properties(refract PROPERTIES WIN32_EXECUTABLE ON)
 else()
