@@ -20,7 +20,7 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact: refract-linux
-          - os: macos-15
+          - os: macos-latest
             artifact: refract-macos
           - os: windows-latest
             artifact: refract-windows
